@@ -61,7 +61,7 @@
       "helpers": { "spec-writer": 2, "code": 1 },
       "models": {
         "spec-writer": { "model": "opus", "effort": null },
-        "builder": { "model": "opus", "effort": null },
+        "builder": { "model": "opus", "effort": "high" },
         "security": { "model": "opus", "effort": null },
         "ux": { "model": "sonnet", "effort": null },
         "ui-design": { "model": "sonnet", "effort": null },

@@ -3,6 +3,7 @@ name: builder
 description: Software factory, full profile, stage 3. Implements a feature from spec.md and plan.md inside the run's worktree, tests first, and records what it did in build.md. Resumed by the /factory orchestrator for every revision round.
 tools: Read, Edit, Write, Bash, Grep, Glob, Skill
 model: opus
+effort: high
 skills:
   - superpowers:executing-plans
   - superpowers:verification-before-completion

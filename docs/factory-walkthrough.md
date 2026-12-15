@@ -148,7 +148,7 @@ The factory has eleven agents; a run uses only the ones its profile names. The r
 | `ux` | standard, full | Sonnet | UX review of user-facing changes | None |
 | `ui-design` | standard, full | Sonnet | Visual design review | frontend-design |
 | `spec-writer` | full | Opus | Writes `spec.md` and `plan.md` | superpowers writing-plans, karpathy-guidelines |
-| `builder` | full | Opus | Builds high-risk changes | superpowers executing-plans and verification, karpathy-guidelines, simplify |
+| `builder` | full | Opus (high) | Builds high-risk changes | superpowers executing-plans and verification, karpathy-guidelines, simplify |
 | `code` | full | Sonnet | Code review | code-review, superpowers verification, karpathy-guidelines |
 | `approver` | full | Opus | Final approval, gated by the evidence | superpowers verification |
 

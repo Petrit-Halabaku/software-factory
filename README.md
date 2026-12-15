@@ -124,7 +124,7 @@ The session that runs `/factory` is the orchestrator, and the only coordinator. 
 | `factory:lean-builder` | standard | Sonnet (high) | none | Matt Pocock test-first; pstack root-cause debugging (read); frontend-design; superpowers receiving-code-review | no |
 | `factory:lean-reviewer` | fast, standard | Sonnet (medium) | none | none: no Skill or Agent tool | no |
 | `factory:spec-writer` | full | Opus | superpowers writing-plans, karpathy-guidelines | pstack architecture (read) | `feature-dev` code-explorer, code-architect |
-| `factory:builder` | full | Opus | superpowers executing-plans and verification, karpathy-guidelines, simplify | test-first, root-cause debugging, frontend-design, receiving-code-review | no |
+| `factory:builder` | full | Opus (high) | superpowers executing-plans and verification, karpathy-guidelines, simplify | test-first, root-cause debugging, frontend-design, receiving-code-review | no |
 | `factory:code` | full | Sonnet | code-review, superpowers verification, karpathy-guidelines | understand-anything diff analysis | `feature-dev` code-reviewer |
 | `factory:security` | standard, full | Opus (high in standard) | superpowers verification | none | no |
 | `factory:ux` | standard, full | Sonnet | none | gstack `/qa-only`, only with `--with browser-qa` | no |
