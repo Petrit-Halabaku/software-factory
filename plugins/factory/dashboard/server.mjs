@@ -13,7 +13,8 @@ import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULT_FACTORY_DIR, DEFAULT_REPO_DIR, dashboardUrl, factoryPaths, loadConfig, repoId } from '../lib/config.mjs';
-import { loadBoards, readBoard } from '../lib/board.mjs';
+import { loadBoards, readBoard, runPolicy } from '../lib/board.mjs';
+import { REVIEW_AREAS } from '../lib/policy.mjs';
 import { sha256 } from '../lib/fsutil.mjs';
 import { FileError, RUN_ID_RE, downloadArtifact, readArtifact } from '../lib/files.mjs';
 import { buildReport, collectUsage } from '../lib/usage.mjs';
@@ -117,6 +118,10 @@ export function createDashboard(ctx, { port } = {}) {
         current: sel.current,
         currentRunId,
         runs,
+        // The run's recorded policy (or the legacy one for a v2 run): the
+        // dashboard shows what this run follows, never today's config.
+        policy: sel.board.runId ? runPolicy(sel.board) : null,
+        areas: REVIEW_AREAS,
         config: { agents: ctx.config.agents, revisionMax: ctx.config.revisionMax, pollMs: cfg.pollMs, usagePollMs: cfg.usagePollMs },
       });
     }

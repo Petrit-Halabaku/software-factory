@@ -2,14 +2,13 @@
   "name": "software-factory",
   "owner": { "name": "Petrit Halabaku", "url": "https://github.com/Petrit-Halabaku" },
   "metadata": {
-    "description": "A Claude Code software factory (spec, build, parallel reviews, approval and merge-back with a live dashboard), and a skill finder that picks installed skills by domain and task."
+    "description": "A Claude Code software factory (risk-sized build, independent review, recorded checks, approval and unstaged merge-back with a live dashboard), and a skill finder that picks installed skills by domain and task."
   },
-  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official", "karpathy-skills", "understand-anything"],
   "plugins": [
     {
       "name": "factory",
       "source": "./plugins/factory",
-      "description": "/factory turns a feature request into a spec, an isolated-worktree build, four parallel reviews, an approval and an unstaged merge-back, with a live dashboard.",
+      "description": "/factory turns a feature request into an isolated-worktree build, independent review, recorded checks and an unstaged merge-back, sized by risk (fast, standard, full), with a live dashboard.",
       "category": "development"
     },
     {

@@ -1,40 +1,63 @@
 #!/usr/bin/env bash
-# Install the Software Factory plugin for Claude Code, with the plugins it
-# depends on, and set it up in a Git repository.
+# Install the Software Factory plugin for Claude Code, with the plugins its
+# full profile preloads, and set it up in a Git repository.
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/Petrit-Halabaku/software-factory/main/install.sh)
-#   ./install.sh [--repo PATH] [--headless | --install-only]
+#   ./install.sh [--repo PATH] [--headless | --install-only] [--minimal] [--with pstack,mattpocock,understand-anything]
 #
 # Installs at user scope into the Claude Code profile in use (CLAUDE_CONFIG_DIR,
-# or ~/.claude). Safe to run again: whatever is already there is kept.
+# or ~/.claude). Safe to run again: whatever is already there is kept, and
+# nothing is ever uninstalled or disabled.
 # FACTORY_PLUGIN_DIR=<path to plugins/factory> uses a local copy of the plugin
 # instead of installing it (for development).
 
 set -euo pipefail
 
-MARKETPLACES=(
-  "claude-plugins-official anthropics/claude-plugins-official"
-  "karpathy-skills forrestchang/andrej-karpathy-skills"
-  "understand-anything Lum1104/Understand-Anything"
-  "software-factory Petrit-Halabaku/software-factory"
-)
 FACTORY="factory@software-factory"
-DEPENDENCIES=(
+# The plugins the full profile's agents preload or spawn helpers from
+# (capabilities.json; the tests keep this list in step with it). The fast
+# profile needs none of them.
+FULL_PROFILE=(
   "superpowers@claude-plugins-official"
   "feature-dev@claude-plugins-official"
   "frontend-design@claude-plugins-official"
-  "claude-code-setup@claude-plugins-official"
   "andrej-karpathy-skills@karpathy-skills"
-  "understand-anything@understand-anything"
 )
+# Optional integrations, only with --with. Each is used when installed and
+# replaced by the factory's attributed adaptation when not.
+optional_plugin() {
+  case "$1" in
+    pstack) echo "pstack@cursor-plugins" ;;
+    mattpocock) echo "mattpocock-skills@claude-plugins-official" ;;
+    understand-anything) echo "understand-anything@understand-anything" ;;
+    *) return 1 ;;
+  esac
+}
+marketplace_source() {
+  case "$1" in
+    claude-plugins-official) echo "anthropics/claude-plugins-official" ;;
+    karpathy-skills) echo "forrestchang/andrej-karpathy-skills" ;;
+    understand-anything) echo "Lum1104/Understand-Anything" ;;
+    cursor-plugins) echo "cursor/plugins" ;;
+    software-factory) echo "Petrit-Halabaku/software-factory" ;;
+    *) return 1 ;;
+  esac
+}
 
 usage() {
   cat <<'EOF'
-Usage: install.sh [--repo PATH] [--headless | --install-only]
+Usage: install.sh [--repo PATH] [--headless | --install-only] [--minimal] [--with LIST]
 
   --repo PATH      repository to set the factory up in (default: the current directory)
   --headless       write the house rules without an interactive Claude Code session
   --install-only   install the plugins and stop; run /factory init yourself later
+  --minimal        install only the factory: enough for the fast profile, and for
+                   standard runs that need no specialist reviewer
+  --with LIST      also install optional integrations, comma-separated:
+                   pstack, mattpocock, understand-anything
+
+gstack is never installed by this script: it installs user skills and hooks
+through its own ./setup. The factory uses its /qa-only skill when it is there.
 EOF
 }
 
@@ -47,15 +70,34 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 repo=""
 mode="interactive"
+minimal=""
+with=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo) repo="${2:?--repo needs a path}"; shift 2 ;;
     --headless) mode="headless"; shift ;;
     --install-only) mode="none"; shift ;;
+    --minimal) minimal=1; shift ;;
+    --with) with="${2:?--with needs a list}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
   esac
 done
+
+plugins=()
+[ -n "$minimal" ] || plugins=("${FULL_PROFILE[@]}")
+if [ -n "$with" ]; then
+  IFS=',' read -r -a wanted <<<"$with"
+  for w in "${wanted[@]}"; do
+    w="${w// /}"
+    [ -n "$w" ] || continue
+    [ "$w" = "gstack" ] && die "gstack is not installed by this script: follow its own README (its ./setup needs Bun and registers hooks). The factory uses its /qa-only skill when present."
+    id=$(optional_plugin "$w") || die "unknown integration for --with: $w (known: pstack, mattpocock, understand-anything)"
+    plugins+=("$id")
+  done
+fi
+check_profile="full"
+[ -n "$minimal" ] && check_profile="fast"
 
 # --- 1. Tools ---------------------------------------------------------------
 
@@ -107,10 +149,15 @@ ensure_plugin() {
 added=$(claude plugin marketplace list --json | node -e '
   let s = "";
   process.stdin.on("data", (d) => (s += d)).on("end", () => { for (const m of JSON.parse(s)) console.log(m.name); });')
-for entry in "${MARKETPLACES[@]}"; do
-  name="${entry%% *}"
-  source="${entry#* }"
-  if [ -n "$dev_dir" ] && [ "$name" = "software-factory" ]; then continue; fi
+# Only the marketplaces of the plugins this install needs.
+needed=()
+[ -n "$dev_dir" ] || needed+=("software-factory")
+for id in ${plugins[@]+"${plugins[@]}"}; do
+  m="${id#*@}"
+  case " ${needed[*]-} " in *" $m "*) ;; *) needed+=("$m") ;; esac
+done
+for name in ${needed[@]+"${needed[@]}"}; do
+  source=$(marketplace_source "$name") || die "no known source for marketplace $name"
   if printf '%s\n' "$added" | grep -qx "$name"; then
     say "marketplace $name is already added"
   else
@@ -131,7 +178,10 @@ if [ -z "$dev_dir" ]; then
     ensure_plugin "$FACTORY"
   fi
 fi
-for id in "${DEPENDENCIES[@]}"; do ensure_plugin "$id"; done
+for id in ${plugins[@]+"${plugins[@]}"}; do ensure_plugin "$id"; done
+if [ -n "$minimal" ]; then say "minimal install: fast runs work now; a run that needs a specialist reviewer or planner names the plugin to add"; fi
+# Nothing here uninstalls or disables a plugin you already have; plugins an
+# earlier version installed (claude-code-setup, understand-anything) stay.
 
 if [ -n "$dev_dir" ]; then
   plugin_root="$dev_dir"
@@ -141,9 +191,9 @@ else
 fi
 fac() { node "$plugin_root/bin/fac.mjs" "$@"; }
 
-# The factory's own check: every plugin it needs, and every skill its agents
-# preload, in the installed versions.
-check=$(cd "${repo_root:-$PWD}" && fac plugins) || true
+# The factory's own check: every plugin the profile needs, and every skill
+# its agents preload, in the installed versions.
+check=$(cd "${repo_root:-$PWD}" && fac plugins --profile "$check_profile") || true
 commands=$(printf '%s' "$check" | node -e '
   let s = "";
   process.stdin.on("data", (d) => (s += d)).on("end", () => {

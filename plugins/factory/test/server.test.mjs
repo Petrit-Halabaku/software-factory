@@ -45,6 +45,8 @@ test('serves the UI and the board on localhost, read-only, with safe errors', as
   assert.equal(body.board.status, 'RUNNING');
   assert.equal(body.valid, true);
   assert.equal(body.board.artifacts.some((a) => 'text' in a), false, 'no document bodies in the board');
+  assert.equal(body.policy.profile, body.board.policy.profile, 'the run\'s recorded policy, not today\'s config');
+  assert.deepEqual(body.areas, ['security', 'ux', 'ui-design', 'code']);
   const again = await get(port, '/api/state', { headers: { 'if-none-match': state.headers.etag } });
   assert.equal(again.status, 304, 'unchanged board: nothing to download or re-render');
 

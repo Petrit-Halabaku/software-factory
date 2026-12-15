@@ -51,12 +51,12 @@ const TONES = {
   DONE: 'ok', PASS: 'ok', READY: 'ok', MERGED: 'ok', APPROVE: 'ok', APPROVED: 'ok',
   UPDATED: 'info',
   CHANGES: 'warn', WAITING: 'warn', WAITING_FOR_HUMAN: 'warn', ESCALATE: 'warn',
-  BLOCKED: 'bad', FAILED: 'bad', UNAVAILABLE: 'mute', STOPPED: 'mute',
+  BLOCKED: 'bad', FAILED: 'bad', UNAVAILABLE: 'mute', STOPPED: 'mute', SKIPPED: 'mute', REPLACED: 'mute',
   PENDING: 'idle', IDLE: 'idle',
 };
 export const tone = (status) => TONES[status] ?? 'idle';
 
-const LABELS = { WAITING_FOR_HUMAN: 'Waiting for you', RUNNING: 'Running', ACTIVE: 'Active', IDLE: 'Idle', PENDING: 'Pending' };
+const LABELS = { WAITING_FOR_HUMAN: 'Waiting for you', RUNNING: 'Running', ACTIVE: 'Active', IDLE: 'Idle', PENDING: 'Pending', SKIPPED: 'Skipped' };
 export const statusLabel = (s) => LABELS[s] ?? (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ') : '—');
 
 export const chip = (status, label) => `<span class="chip chip-${tone(status)}">${status === 'RUNNING' || status === 'ACTIVE' || status === 'WRITING' ? '<span class="dot" aria-hidden="true"></span>' : ''}${esc(label ?? statusLabel(status))}</span>`;

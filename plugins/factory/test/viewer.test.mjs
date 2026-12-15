@@ -63,3 +63,33 @@ test('diffs: added, deleted, renamed and modified files', () => {
   assert.match(html, /<tr class="add">/);
   assert.match(html, /<tr class="del">/);
 });
+
+test('the workflow diagram follows the run policy: skipped areas, deterministic approval, legacy and idle runs', async (t) => {
+  const { renderWorkflow } = await import('../dashboard/public/workflow.mjs');
+  const { loadConfig } = await import('../lib/config.mjs');
+  const { emptyBoard, legacyPolicy } = await import('../lib/board.mjs');
+  const { REAL_FACTORY } = await import('./helpers.mjs');
+  const config = loadConfig(REAL_FACTORY);
+  const areas = ['security', 'ux', 'ui-design', 'code'];
+  const idle = renderWorkflow(emptyBoard(config), config, null, areas);
+  assert.match(idle, /Spec Writer/);
+  assert.doesNotMatch(idle, /Wait for all four/);
+
+  const b = emptyBoard(config);
+  Object.assign(b, { runId: '20261214-1200-x', status: 'RUNNING', feature: { title: 'x', request: 'x' } });
+  b.stages.spec = 'SKIPPED';
+  b.reviews = [{ pass: 1, round: 0, commit: 'abc', results: { code: { status: 'PASS' }, security: { status: 'SKIPPED', reason: 'not applicable: no high-risk area' }, ux: { status: 'SKIPPED', reason: 'not applicable: no UI' }, 'ui-design': { status: 'SKIPPED', reason: 'not applicable: no UI' } } }];
+  const fastPolicy = { profile: 'fast', roles: { spec: null, build: 'fast-builder', approve: 'checks' }, reviewers: { required: ['code'], roleByArea: { code: 'lean-reviewer' }, skipped: {} }, models: { 'fast-builder': { model: 'sonnet' }, 'lean-reviewer': { model: 'sonnet' } } };
+  const fast = renderWorkflow(b, config, fastPolicy, areas);
+  assert.match(fast, /Wait for 1 required review/);
+  assert.match(fast, /Evidence check/);
+  assert.match(fast, /<title>not applicable: no high-risk area<\/title>/);
+  assert.equal((fast.match(/wf-mute/g) ?? []).length >= 3 * 2, true, 'three skipped areas in both layouts');
+  const securityNode = /data-node="area-security"[\s\S]*?<\/g>/.exec(fast)[0];
+  assert.match(securityNode, />skipped</, 'a skipped area reads skipped');
+  assert.doesNotMatch(securityNode, /PASS|pending/, 'never PASS or pending');
+
+  const legacy = renderWorkflow({ ...b, reviews: [] }, config, legacyPolicy({ ...b, reviews: [] }), areas);
+  assert.match(legacy, /Wait for 4 required reviews/);
+  assert.match(legacy, /Approver/);
+});

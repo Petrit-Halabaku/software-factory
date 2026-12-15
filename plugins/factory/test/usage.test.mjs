@@ -84,7 +84,7 @@ const roleRow = (w, r) => w.byAgent.find((m) => m.role === r);
 
 test('parsing keeps only ids, model, time and the four counters', () => {
   const rec = parseRecord(msg({ id: 'p1', t: T(1), agentId: 'ax' }));
-  assert.deepEqual(Object.keys(rec).sort(), ['a', 'cr', 'cw', 'i', 'key', 'm', 'o', 's', 't', 'u']);
+  assert.deepEqual(Object.keys(rec).sort(), ['a', 'cr', 'cw', 'i', 'key', 'm', 'o', 'p', 's', 't', 'u']);
   assert.equal(JSON.stringify(rec).includes('PRIVATE'), false);
   assert.equal(parseRecord(msg({ id: 'p2', model: '<synthetic>' })), null);
   assert.equal(parseRecord('{"type":"user"}'), null);
@@ -122,17 +122,23 @@ test('per-model, per-agent, orchestrator, stages and rounds for a run', (t) => {
   // configured Sonnet, observed Sonnet and Haiku: never assumed
   const ux = roleRow(run, 'ux');
   assert.deepEqual(ux.observedModels, ['claude-haiku-5-5', 'claude-sonnet-5-5']);
-  assert.equal(famRow(run, 'Haiku').requests, 1);
+  assert.equal(famRow(run, 'Haiku').requests, 2, 'the UX record and the unattributed Explore helper');
   assert.equal(famRow(run, 'Sonnet').requests, 1);
   // roles that did not run are listed with zero, not dropped
   assert.equal(roleRow(run, 'approver').total, 0);
   assert.equal(famRow(run, 'Opus').requests, 1 + 1 + 1 + 3);
   assert.ok(Math.abs(run.byModel.reduce((a, m) => a + m.share, 0) - 1) < 1e-9);
-  // the non-factory Explore agent is not in the run
+  // the Explore agent the board never recorded ran under the orchestrator's
+  // session during the run: it is in the run, labelled unattributed
   assert.equal(run.byAgent.some((r) => r.role === 'other-subagent'), false);
+  const desc = roleRow(run, 'descendant');
+  assert.equal(desc.unattributed, true);
+  assert.equal(desc.requests, 1);
+  assert.deepEqual(desc.types, { Explore: 1 });
+  assert.equal(report.run.helpers.observed, 1);
   // rounds: initial build 0, revision 1 (resumed id), revision 2 (restart)
   const rounds = Object.fromEntries(run.byRound.map((r) => [r.label, r.requests]));
-  assert.deepEqual(rounds, { 'Initial build': 5, 'Revision 1': 1, 'Revision 2': 2 });
+  assert.deepEqual(rounds, { 'Initial build': 6, 'Revision 1': 1, 'Revision 2': 2 });
   const byAgentRound = (id) => attribute(index.records[`${id}|req_${id}`], attributionIndex([s.board]));
   assert.deepEqual([byAgentRound('b1').round, byAgentRound('b2').round, byAgentRound('b3').round], [0, 1, 2]);
   assert.equal(byAgentRound('x1').stage, 'review');
@@ -153,7 +159,7 @@ test('reporting windows filter by time; unattributed usage is labelled', (t) => 
   assert.equal(w['24h'].totals.requests, 10, 'everything but the 30-hour-old session');
   assert.equal(w['7d'].totals.requests, 11);
   assert.equal(w.all.totals.requests, 11);
-  const other = roleRow(w['24h'], 'other-subagent');
+  const other = roleRow(w['24h'], 'descendant');
   assert.equal(other.requests, 1);
   assert.equal(other.unattributed, true);
   assert.equal(roleRow(w['24h'], 'other-main').requests, 1, 'the orchestrator session before the run started');
@@ -217,4 +223,50 @@ test('missing sources are unavailable, and collecting never touches the board', 
   const r = buildReport(refreshUsageIndex({ ...s.ctx, factoryDir: path.join(s.root, 'f2') }), { config: s.config, boards: [], runId: null, now: NOW });
   assert.equal(r.available, false);
   assert.equal(r.sources[0].exists, false);
+});
+
+test('skill and agent names are kept from tool uses, never their inputs', () => {
+  const line = JSON.stringify({ type: 'assistant', sessionId: 'orch', requestId: 'rq', timestamp: T(3), message: { id: 'tu1', model: 'claude-sonnet-5-5', usage: { input_tokens: 1, output_tokens: 1 }, content: [
+    { type: 'tool_use', id: 'toolu_1', name: 'Skill', input: { skill: 'superpowers:receiving-code-review', args: 'PRIVATE ARGS' } },
+    { type: 'tool_use', id: 'toolu_2', name: 'Agent', input: { subagent_type: 'feature-dev:code-explorer', prompt: 'PRIVATE PROMPT' } },
+    { type: 'tool_use', id: 'toolu_3', name: 'Agent', input: { prompt: 'no type' } },
+  ] } });
+  const rec = parseRecord(line);
+  assert.deepEqual(rec.sk, { toolu_1: 'superpowers:receiving-code-review' });
+  assert.deepEqual(rec.sp, { toolu_2: 'feature-dev:code-explorer', toolu_3: 'general-purpose' });
+  assert.equal(JSON.stringify(rec).includes('PRIVATE'), false);
+});
+
+test('run meta: planned against observed, missing records are partial not zero, warnings are labelled late', () => {
+  const s = setup();
+  s.board.policy = {
+    version: 1, profile: 'full', reviewers: { required: ['code', 'security'] }, budget: { initialSessions: 5, helpers: 3, observedTokenWarning: 1000 },
+    capabilities: [{ id: 'verification', role: 'security', mode: 'preload' }], history: [{ from: null, to: 'full' }, { from: 'standard', to: 'full', trigger: 'diff' }, { from: 'full', to: 'full', trigger: 'checks' }],
+  };
+  s.board.agents.approver.sessions = [{ agentId: 'anever', stage: 'approve', round: 2, pass: null, startedAt: T(12).replace(/\.\d{3}Z$/, 'Z'), endedAt: null }];
+  const index = refreshUsageIndex(s.ctx);
+  const report = buildReport(index, { config: s.config, boards: [s.board], runId: s.board.runId, now: NOW });
+  const m = report.run;
+  assert.equal(m.profile, 'full');
+  assert.equal(m.sessions.planned, 5);
+  assert.equal(m.sessions.started, 6);
+  assert.equal(m.sessions.resumed, 1);
+  assert.deepEqual(m.sessions.withoutRecords, ['approver (anever)']);
+  assert.equal(m.partial, true);
+  assert.equal(report.windows.run.telemetry, 'partial');
+  assert.equal(m.helpers.observed, 1);
+  assert.match(m.helpers.note, /unattributed/);
+  assert.deepEqual(m.upgrades, [{ from: 'standard', to: 'full', trigger: 'diff' }]);
+  assert.equal(m.warning.threshold, 1000);
+  assert.match(m.warning.note, /not a cap/);
+  assert.match(report.windows.run.notes.cacheRead, /not free/);
+});
+
+test('no session records at all: usage is unavailable, not zero', () => {
+  const s = setup();
+  s.ctx.config.usage.sources = [path.join(s.root, 'nowhere')];
+  const index = refreshUsageIndex(s.ctx, { cacheFile: path.join(s.root, 'idx.json') });
+  const report = buildReport(index, { config: s.ctx.config, boards: [s.board], runId: s.board.runId, now: NOW });
+  assert.equal(report.available, false);
+  assert.equal(report.windows.run.telemetry, 'unavailable');
 });

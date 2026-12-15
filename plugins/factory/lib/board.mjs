@@ -5,15 +5,21 @@
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { nowIso, readJson, writeJsonAtomic } from './fsutil.mjs';
-import { factoryPaths, reviewRoles } from './config.mjs';
+import { factoryPaths } from './config.mjs';
+import { LEGACY_AREAS, PROFILES, REVIEW_AREAS } from './policy.mjs';
 
-export const BOARD_VERSION = 2;
+// Version 3 adds the run policy (profile, required reviewers, checks,
+// budget), check results bound to commits, and SKIPPED stages and reviews.
+// Version-2 boards stay readable and resumable: their reviewers are the ones
+// recorded in them (or the four legacy areas), never today's configuration.
+export const BOARD_VERSION = 3;
+export const SUPPORTED_VERSIONS = [2, 3];
 
 export const RUN_STATUSES = ['IDLE', 'RUNNING', 'WAITING_FOR_HUMAN', 'APPROVED', 'MERGED', 'STOPPED'];
 export const STAGES = ['request', 'worktree', 'spec', 'build', 'review', 'approve', 'merge'];
-export const STAGE_STATUSES = ['PENDING', 'ACTIVE', 'DONE', 'CHANGES', 'WAITING', 'BLOCKED'];
+export const STAGE_STATUSES = ['PENDING', 'ACTIVE', 'DONE', 'CHANGES', 'WAITING', 'BLOCKED', 'SKIPPED'];
 export const AGENT_STATUSES = ['IDLE', 'RUNNING', 'DONE', 'FAILED', 'BLOCKED'];
-export const REVIEW_STATUSES = ['PENDING', 'RUNNING', 'PASS', 'CHANGES'];
+export const REVIEW_STATUSES = ['PENDING', 'RUNNING', 'PASS', 'CHANGES', 'SKIPPED'];
 export const ARTIFACT_STATUSES = ['PENDING', 'WRITING', 'READY', 'UPDATED', 'FAILED', 'UNAVAILABLE'];
 export const DECISIONS = ['APPROVE', 'ESCALATE'];
 
@@ -51,7 +57,10 @@ export function emptyBoard(config) {
     rounds: [],
     reviews: [],
     requestedChanges: [],
-    approval: { decision: null, by: null, reason: null, artifactId: null, at: null },
+    approval: { decision: null, by: null, reason: null, artifactId: null, at: null, commit: null },
+    policy: null,
+    checks: [],
+    stageReasons: {},
     artifacts: [],
     usage: { file: 'usage.json' },
     timeline: [],
@@ -74,9 +83,12 @@ export function normalizeBoard(raw, config) {
   const errors = [];
   const base = emptyBoard(config);
   if (!isObj(raw)) return { board: base, errors: ['board.json is not a JSON object'] };
-  if (raw.version !== BOARD_VERSION) errors.push(`board version ${raw.version ?? 'missing'}, expected ${BOARD_VERSION}`);
+  if (!SUPPORTED_VERSIONS.includes(raw.version)) errors.push(`board version ${raw.version ?? 'missing'}, expected ${SUPPORTED_VERSIONS.join(' or ')}`);
 
   const b = { ...base };
+  b.version = SUPPORTED_VERSIONS.includes(raw.version) ? raw.version : BOARD_VERSION;
+  const pol = normalizePolicy(raw.policy, errors);
+  b.policy = b.version >= 3 ? pol : null;
   for (const k of ['runId', 'branch', 'startCommit', 'factoryBranch', 'worktree', 'createdAt', 'updatedAt', 'endedAt']) b[k] = str(raw[k]);
   b.feature = isObj(raw.feature) ? { title: str(raw.feature.title) ?? 'Untitled', request: typeof raw.feature.request === 'string' ? raw.feature.request : '' } : null;
   b.orchestrator = isObj(raw.orchestrator) ? { sessionId: str(raw.orchestrator.sessionId), model: str(raw.orchestrator.model) } : null;
@@ -96,7 +108,7 @@ export function normalizeBoard(raw, config) {
     if (!isObj(a)) continue;
     b.agents[role] = {
       status: oneOf(a.status, AGENT_STATUSES, 'IDLE'),
-      model: base.agents[role].model,
+      model: b.policy?.models?.[role]?.model ?? base.agents[role].model,
       observedModel: str(a.observedModel),
       sessions: arr(a.sessions).filter(isObj).map((s) => ({
         agentId: str(s.agentId),
@@ -104,13 +116,14 @@ export function normalizeBoard(raw, config) {
         round: Number.isInteger(s.round) ? s.round : 0,
         pass: Number.isInteger(s.pass) ? s.pass : null,
         resumed: s.resumed === true,
+        retry: s.retry === true,
         startedAt: str(s.startedAt),
         endedAt: str(s.endedAt),
         result: str(s.result),
       })),
     };
-    if (isObj(a) && a.model && a.model !== base.agents[role].model) {
-      errors.push(`agent ${role}: board says model ${a.model}, config says ${base.agents[role].model}`);
+    if (isObj(a) && a.model && a.model !== b.agents[role].model) {
+      errors.push(`agent ${role}: board says model ${a.model}, ${b.policy ? 'the run policy' : 'config'} says ${b.agents[role].model}`);
     }
   }
   if (isObj(raw.agents)) {
@@ -120,7 +133,8 @@ export function normalizeBoard(raw, config) {
   const rev = isObj(raw.revision) ? raw.revision : {};
   b.revision = {
     round: Number.isInteger(rev.round) && rev.round >= 0 ? rev.round : 0,
-    max: config.revisionMax,
+    // The recorded limit: the run policy's, else what the board was started with.
+    max: Number.isInteger(b.policy?.revisionMax) ? b.policy.revisionMax : Number.isInteger(rev.max) ? rev.max : config.revisionMax,
     human: Number.isInteger(rev.human) && rev.human >= 0 ? rev.human : 0,
     pending: oneOf(rev.pending, ['auto', 'human'], null),
   };
@@ -135,18 +149,25 @@ export function normalizeBoard(raw, config) {
     files: arr(r.files).filter(isObj).map((f) => ({ path: str(f.path), change: str(f.change) ?? 'M', oldPath: str(f.oldPath) })),
   }));
 
-  const areas = reviewRoles(config).map((r) => r.area);
+  // Each pass keeps exactly the areas it recorded.
   b.reviews = arr(raw.reviews).filter(isObj).map((p) => {
     const results = {};
-    for (const area of areas) {
+    for (const area of REVIEW_AREAS) {
       const r = isObj(p.results) ? p.results[area] : undefined;
+      if (!isObj(r)) continue;
       results[area] = {
-        status: oneOf(r?.status, REVIEW_STATUSES, 'PENDING'),
-        artifactId: str(r?.artifactId),
-        findings: Number.isInteger(r?.findings) ? r.findings : null,
-        note: str(r?.note),
+        status: oneOf(r.status, REVIEW_STATUSES, 'PENDING'),
+        artifactId: str(r.artifactId),
+        findings: Number.isInteger(r.findings) ? r.findings : null,
+        note: str(r.note),
+        role: str(r.role),
+        reason: str(r.reason),
+        commit: str(r.commit),
+        reportSha: str(r.reportSha),
+        carried: isObj(r.carried) && Number.isInteger(r.carried.pass) ? { pass: r.carried.pass, commit: str(r.carried.commit) } : null,
       };
     }
+    if (isObj(p.results)) for (const k of Object.keys(p.results)) if (!REVIEW_AREAS.includes(k)) errors.push(`review pass ${p.pass}: unknown area "${k}"`);
     return { pass: Number.isInteger(p.pass) ? p.pass : 0, round: Number.isInteger(p.round) ? p.round : 0, commit: str(p.commit), startedAt: str(p.startedAt), results };
   });
 
@@ -159,7 +180,15 @@ export function normalizeBoard(raw, config) {
   }));
 
   const ap = isObj(raw.approval) ? raw.approval : {};
-  b.approval = { decision: oneOf(ap.decision, DECISIONS, null), by: str(ap.by), reason: str(ap.reason), artifactId: str(ap.artifactId), at: str(ap.at) };
+  b.approval = { decision: oneOf(ap.decision, DECISIONS, null), by: str(ap.by), reason: str(ap.reason), artifactId: str(ap.artifactId), at: str(ap.at), commit: str(ap.commit) };
+  b.checks = arr(raw.checks).filter((c) => isObj(c) && str(c.id) && str(c.commit)).map((c) => ({
+    id: c.id, command: str(c.command) ?? '', commit: c.commit, round: Number.isInteger(c.round) ? c.round : null,
+    exitCode: Number.isInteger(c.exitCode) ? c.exitCode : null, timedOut: c.timedOut === true, refused: str(c.refused),
+    dirtied: arr(c.dirtied).filter((x) => typeof x === 'string'), durationMs: Number.isFinite(c.durationMs) ? c.durationMs : null,
+    log: str(c.log), logSha: str(c.logSha), at: str(c.at),
+  }));
+  b.stageReasons = {};
+  if (isObj(raw.stageReasons)) for (const s of STAGES) if (str(raw.stageReasons[s])) b.stageReasons[s] = raw.stageReasons[s];
 
   b.artifacts = arr(raw.artifacts).filter((a) => isObj(a) && str(a.id) && str(a.path)).map((a) => ({
     ...a,
@@ -169,6 +198,49 @@ export function normalizeBoard(raw, config) {
   b.log = arr(raw.log).filter((l) => isObj(l) && str(l.at) && typeof l.text === 'string').slice(-LOG_LIMIT);
   return { board: b, errors };
 }
+
+function normalizePolicy(p, errors) {
+  if (p === undefined || p === null) return null;
+  const bad = (why) => {
+    errors.push(`run policy is invalid: ${why}`);
+    return null;
+  };
+  if (!isObj(p)) return bad('not an object');
+  if (!PROFILES.includes(p.profile)) return bad(`unknown profile "${p.profile}"`);
+  if (!Number.isInteger(p.version)) return bad('no policy version');
+  if (!isObj(p.reviewers) || !Array.isArray(p.reviewers.required) || !p.reviewers.required.length) return bad('no required reviewers');
+  if (p.reviewers.required.some((a) => !REVIEW_AREAS.includes(a))) return bad('unknown review area');
+  if (!isObj(p.roles) || !str(p.roles.build)) return bad('no build role');
+  if (!isObj(p.checks) || !Array.isArray(p.checks.commands)) return bad('no checks');
+  return { ...p, history: arr(p.history), capabilities: arr(p.capabilities), acceptance: arr(p.acceptance), scope: arr(p.scope), optIns: arr(p.optIns) };
+}
+
+const LEGACY_ROLE = { security: 'security', ux: 'ux', 'ui-design': 'ui-design', code: 'code' };
+
+// What a version-2 run was started with: the seven-role workflow, the
+// reviewers its passes recorded (or the four legacy areas), its own limit.
+export function legacyPolicy(board) {
+  const seen = new Set(board.reviews.flatMap((p) => Object.keys(p.results)));
+  const required = LEGACY_AREAS.filter((a) => seen.size === 0 || seen.has(a));
+  return {
+    version: 0,
+    profile: 'legacy',
+    legacy: true,
+    roles: { spec: 'spec-writer', build: 'builder', approve: 'approver' },
+    reviewers: { required, roleByArea: Object.fromEntries(required.map((a) => [a, LEGACY_ROLE[a]])), reasons: {}, skipped: {} },
+    checks: { commands: [] },
+    revisionMax: board.revision.max,
+    budget: null,
+    acceptance: [],
+    scope: [],
+    capabilities: [],
+    history: [],
+  };
+}
+
+// The policy every step of a run follows: its own, or the legacy one.
+// A version-3 run without a valid policy has none: callers must refuse.
+export const runPolicy = (board) => board.policy ?? (board.version >= 3 && board.runId ? null : legacyPolicy(board));
 
 export function readBoard(file, config) {
   if (!existsSync(file)) return { ok: true, board: emptyBoard(config), errors: [], missing: true };
