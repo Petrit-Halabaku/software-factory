@@ -1,0 +1,2 @@
+<!-- Adapted from Matt Pocock's tdd (mattpocock/skills @dc4eb4d7e5e8). Used only when mattpocock-skills is not installed; with it installed, invoke the Skill instead. -->
+For each criterion with logic: write one test of the behaviour through the public interface, run it and watch it fail for the right reason, make it pass with the least code, then tidy. Test behaviour, not implementation; one red-green cycle at a time; never weaken an existing test to get green.

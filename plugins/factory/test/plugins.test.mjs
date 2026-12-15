@@ -3,9 +3,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../lib/config.mjs';
-import { agentSkills, checkPlugins, namedSkills, planPlugins } from '../lib/plugins.mjs';
+import { agentSkills, checkPlugins, namedSkills, planPlugins, profileRoles } from '../lib/plugins.mjs';
+import { loadRegistry, optionalPlugins, requiredPlugins } from '../lib/capabilities.mjs';
 import { REAL_FACTORY } from './helpers.mjs';
 
 const REQUIRED = [
@@ -86,10 +88,11 @@ test('the real agent files name only skills from required plugins or bundled one
   const config = loadConfig(REAL_FACTORY);
   const skills = namedSkills(config, REAL_FACTORY);
   assert.ok(Object.values(skills).flat().length > 0, 'the agents preload skills');
+  const required = requiredPlugins(loadRegistry(REAL_FACTORY).registry, 'full', profileRoles(config, 'full'));
   const r = planPlugins({
-    required: config.plugins.required,
+    required,
     bundled: config.plugins.bundled,
-    installed: config.plugins.required.map((p) => enabled(p.id)),
+    installed: required.map((p) => enabled(p.id)),
     marketplaces: [],
     skills,
     hasSkill: () => true,
@@ -102,11 +105,42 @@ test('the real agent files name only skills from required plugins or bundled one
 test('checkPlugins: reads the CLI through the injected lister', () => {
   const config = loadConfig(REAL_FACTORY);
   const calls = [];
+  const required = requiredPlugins(loadRegistry(REAL_FACTORY).registry, 'full', profileRoles(config, 'full'));
   const list = (args) => {
     calls.push(args.join(' '));
-    return args.includes('marketplace') ? [] : config.plugins.required.map((p) => enabled(p.id));
+    return args.includes('marketplace') ? [] : required.map((p) => enabled(p.id));
   };
-  const r = checkPlugins({ repoDir: path.dirname(REAL_FACTORY), config, pluginDir: REAL_FACTORY }, { list });
+  const ctx = { repoDir: path.dirname(REAL_FACTORY), config, pluginDir: REAL_FACTORY };
+  const r = checkPlugins(ctx, { list });
   assert.deepEqual(calls, ['plugin list', 'plugin marketplace list']);
   assert.ok(r.skills['factory:builder'].length > 0);
+  // The fast profile preloads nothing: no CLI call, never blocked.
+  calls.length = 0;
+  const fast = checkPlugins(ctx, { list, profile: 'fast' });
+  assert.deepEqual(calls, []);
+  assert.equal(fast.ok, true);
+  assert.deepEqual(fast.required, []);
+  // Standard needs only what its specialist reviewers preload; optional
+  // upstreams (pstack, Matt Pocock's skills) never appear as required.
+  const std = checkPlugins(ctx, { list: () => [], profile: 'standard' });
+  assert.deepEqual(std.required.map((x) => x.id).sort(), ['frontend-design@claude-plugins-official', 'superpowers@claude-plugins-official']);
+  assert.ok(std.optional.some((o) => o.id === 'pstack@cursor-plugins'));
+  assert.ok(std.optional.some((o) => o.id === 'mattpocock-skills@claude-plugins-official'));
+  assert.ok(!r.required.some((x) => /claude-code-setup|understand-anything|pstack|mattpocock/.test(x.id)));
+});
+
+test('install.sh installs exactly the full profile\'s plugins by default, optional ones only with --with, never gstack', () => {
+  const sh = readFileSync(path.join(REAL_FACTORY, '..', '..', 'install.sh'), 'utf8');
+  const block = /FULL_PROFILE=\(\n([\s\S]*?)\n\)/.exec(sh)[1];
+  const listed = [...block.matchAll(/"([^"]+)"/g)].map((m) => m[1]).sort();
+  const config = loadConfig(REAL_FACTORY);
+  const { registry } = loadRegistry(REAL_FACTORY);
+  assert.deepEqual(listed, requiredPlugins(registry, 'full', profileRoles(config, 'full')).map((p) => p.id).sort());
+  for (const id of ['pstack@cursor-plugins', 'mattpocock-skills@claude-plugins-official', 'understand-anything@understand-anything']) {
+    assert.ok(sh.includes(`echo "${id}"`), `--with offers ${id}`);
+    assert.ok(optionalPlugins(registry).some((o) => o.id === id), `${id} is optional in the registry`);
+  }
+  assert.doesNotMatch(sh, /claude plugin (uninstall|disable)/, 'the installer never removes a plugin');
+  assert.doesNotMatch(sh, /claude-code-setup@/, 'no longer installed');
+  assert.match(sh, /gstack is not installed by this script/);
 });

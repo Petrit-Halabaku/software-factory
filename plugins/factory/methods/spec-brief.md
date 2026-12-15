@@ -1,0 +1,2 @@
+<!-- Adapted from Matt Pocock's to-spec (mattpocock/skills @dc4eb4d7e5e8). The factory's summary; /to-spec never runs (it publishes to an issue tracker). -->
+Synthesize, don't interview: write down what the request and the code already say. Each acceptance criterion is one observable outcome a test or command can prove. Name the files in scope, the checks that prove the criteria, and what is out of scope. Anything you would have to ask goes under Open questions; a brief with open questions cannot take the fast path.

@@ -190,6 +190,8 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .wf-ok rect { fill: var(--ok-bg); stroke: var(--ok-solid); }
 .wf-warn rect { fill: var(--warn-bg); stroke: var(--warn-solid); stroke-width: 1.6; }
 .wf-bad rect { fill: var(--bad-bg); stroke: var(--bad-solid); stroke-width: 1.6; }
+.wf-mute rect { fill: var(--mute-bg); stroke: var(--mute-bd); stroke-dasharray: 4 3; }
+.wf-mute .wf-title, .wf-mute .wf-sub { fill: var(--mute-fg); }
 .wf-title { font: 600 13px var(--font); fill: var(--fg); }
 .wf-sub { font: 400 11.5px var(--font); fill: var(--muted); }
 .wf-run .wf-sub { fill: var(--run-fg); }

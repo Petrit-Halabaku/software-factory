@@ -1,0 +1,2 @@
+<!-- Adapted from pstack principle-fix-root-causes (cursor/plugins pstack @0a7e681e52d4). Used only when pstack is not installed; with pstack installed, Read its SKILL.md instead. -->
+When a check fails for a reason you have not proved: reproduce it, then ask why until the answer is a wrong decision in the code. Fix it where the system first went wrong. A guard, retry, clamp or swallowed error is a fix only when the state it handles is legitimate; otherwise it hides the bug. Record the cause in build.md.

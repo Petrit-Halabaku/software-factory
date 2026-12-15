@@ -1,13 +1,16 @@
 // The plugins and skills the factory's agents rely on. Claude Code skips a
 // skill named in an agent file's `skills:` list that it cannot find, with
-// only a debug-log warning, so the orchestrator runs this check before every
-// run and installs, enables or updates whatever is missing.
+// only a debug-log warning, so the factory checks the plugins a profile
+// preloads (capabilities.json) before a run of that profile. The fast
+// profile preloads nothing and never calls the CLI; optional plugins
+// (used natively when present) never block a run.
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { PLUGIN_DIR, agentFile } from './config.mjs';
+import { loadRegistry, optionalPlugins, requiredPlugins } from './capabilities.mjs';
 
 const unquote = (s) => s.trim().replace(/^["']|["']$/g, '');
 
@@ -30,14 +33,23 @@ export function agentSkills(text) {
 
 // Every skill the factory names, by who uses it: each agent's preloads and
 // the skills the orchestrator loads itself.
-export function namedSkills(config, pluginDir = PLUGIN_DIR) {
+export function namedSkills(config, pluginDir = PLUGIN_DIR, roles = Object.keys(config.agents)) {
   const byAgent = {};
-  for (const a of Object.values(config.agents)) {
+  for (const role of roles) {
+    const a = config.agents[role];
+    if (!a) continue;
     const file = agentFile(a.agent, pluginDir);
     byAgent[a.agent] = existsSync(file) ? agentSkills(readFileSync(file, 'utf8')) : [];
   }
-  byAgent.orchestrator = config.plugins.orchestratorSkills;
   return byAgent;
+}
+
+// Every role a profile can run (its reviewers included, whether or not a
+// given change needs them).
+export function profileRoles(config, profile) {
+  const p = config.profiles?.[profile];
+  if (!p) return [];
+  return [...new Set([p.spec, p.build, ...Object.values(p.reviewers ?? {}), p.approve === 'checks' ? null : p.approve].filter(Boolean))];
 }
 
 export const pluginShipsSkill = (installPath, skill) =>
@@ -85,7 +97,7 @@ export function planPlugins({ required, bundled, installed, marketplaces, skills
   return { ok: actions.length === 0 && problems.length === 0, actions, problems };
 }
 
-function claudeJson(args) {
+export function claudeJson(args) {
   const r = spawnSync('claude', [...args, '--json'], { encoding: 'utf8', timeout: 60_000 });
   if (r.error || r.status !== 0) {
     const e = new Error(`claude ${args.join(' ')} failed: ${r.error?.message ?? r.stderr.trim()}`);
@@ -97,11 +109,21 @@ function claudeJson(args) {
 
 // Checks the Claude profile this process runs under (CLAUDE_CONFIG_DIR, or
 // ~/.claude).
-export function checkPlugins(ctx, { list = claudeJson } = {}) {
+export function checkPlugins(ctx, { list = claudeJson, profile = 'full' } = {}) {
+  if (!ctx.config.profiles?.[profile]) {
+    const e = new Error(`unknown profile ${profile}`);
+    e.code = 'USAGE';
+    throw e;
+  }
   const configDir = process.env.CLAUDE_CONFIG_DIR ? path.resolve(process.env.CLAUDE_CONFIG_DIR) : path.join(os.homedir(), '.claude');
-  const skills = namedSkills(ctx.config, ctx.pluginDir);
+  const { registry } = loadRegistry(ctx.pluginDir);
+  const roles = profileRoles(ctx.config, profile);
+  const required = requiredPlugins(registry, profile, roles).map((r) => ({ id: r.id, marketplace: r.marketplace, for: r.for }));
+  const optional = optionalPlugins(registry).map((o) => ({ id: o.id, used: o.used }));
+  if (!required.length) return { ok: true, actions: [], problems: [], profile, required, optional, note: `the ${profile} profile preloads no plugin skill; nothing was listed` };
+  const skills = namedSkills(ctx.config, ctx.pluginDir, roles);
   const plan = planPlugins({
-    required: ctx.config.plugins.required,
+    required,
     bundled: ctx.config.plugins.bundled,
     installed: list(['plugin', 'list']),
     marketplaces: list(['plugin', 'marketplace', 'list']).map((m) => m.name),
@@ -110,5 +132,5 @@ export function checkPlugins(ctx, { list = claudeJson } = {}) {
     hasUserSkill: (s) => existsSync(path.join(configDir, 'skills', s, 'SKILL.md')),
     repoDir: ctx.repoDir,
   });
-  return { ...plan, profile: configDir, skills };
+  return { ...plan, profile, claudeProfile: configDir, required, optional, skills };
 }

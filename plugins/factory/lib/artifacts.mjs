@@ -10,6 +10,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { nowIso, sha256 } from './fsutil.mjs';
+import { runPolicy } from './board.mjs';
 
 export const artifactId = (runId, kind, p) => `a${sha256(`${runId}\0${kind}\0${p}`).slice(0, 16)}`;
 
@@ -31,20 +32,37 @@ export function fileType(p) {
 
 export const isTestPath = (p) => /(^|\/)(__tests__|tests?)\/|\.(test|spec)\.[a-z]+$/i.test(p);
 
+// The roles that produce a run's documents, from its recorded policy.
+export function producers(board) {
+  const p = (board && runPolicy(board)) ?? null;
+  return {
+    spec: p?.roles.spec ?? 'spec-writer',
+    build: p?.roles.build ?? 'builder',
+    approve: p?.roles.approve === 'checks' ? 'orchestrator' : p?.roles.approve ?? 'approver',
+    byArea: p?.reviewers.roleByArea ?? { security: 'security', ux: 'ux', 'ui-design': 'ui-design', code: 'code' },
+  };
+}
+
 // Where each known run document comes from.
-export function describeRunFile(rel, config) {
-  const reviewByArea = Object.fromEntries(Object.entries(config.agents).filter(([, a]) => a.area).map(([role, a]) => [a.area, role]));
+export function describeRunFile(rel, config, roles = producers(null)) {
   const m = /^reviews\/pass-(\d+)\/([a-z-]+)\.md$/.exec(rel);
   if (m) {
-    const role = reviewByArea[m[2]] ?? null;
+    const role = roles.byArea[m[2]] ?? null;
     return { name: `${m[2]}.md`, category: 'review', stage: 'review', agent: role, pass: Number(m[1]), area: m[2] };
   }
+  const c = /^context\/([a-z-]+)\.md$/.exec(rel);
+  if (c) return { name: `context for ${c[1]}`, category: 'context', stage: null, agent: 'orchestrator', role: c[1] };
+  const k = /^checks\/round-(\d+)\/(C\d+)\.log$/.exec(rel);
+  if (k) return { name: `${k[2]} (round ${k[1]})`, category: 'verification', stage: 'build', agent: 'orchestrator', round: Number(k[1]) };
   const known = {
     'request.md': { name: 'Feature request', category: 'specification', stage: 'request', agent: 'orchestrator' },
-    'spec.md': { name: 'spec.md', category: 'specification', stage: 'spec', agent: 'spec-writer' },
-    'plan.md': { name: 'plan.md', category: 'specification', stage: 'spec', agent: 'spec-writer' },
-    'build.md': { name: 'build.md', category: 'implementation', stage: 'build', agent: 'builder' },
+    'brief.md': { name: 'Run brief', category: 'specification', stage: 'request', agent: 'orchestrator' },
+    'spec.md': { name: 'spec.md', category: 'specification', stage: 'spec', agent: roles.spec ?? 'spec-writer' },
+    'plan.md': { name: 'plan.md', category: 'specification', stage: 'spec', agent: roles.spec ?? 'spec-writer' },
+    'build.md': { name: 'build.md', category: 'implementation', stage: 'build', agent: roles.build },
+    'experiments.tsv': { name: 'experiments.tsv', category: 'implementation', stage: 'build', agent: roles.build },
     'approval.md': { name: 'approval.md', category: 'approval', stage: 'approve', agent: 'approver' },
+    'approval-check.md': { name: 'Evidence check', category: 'approval', stage: 'approve', agent: 'orchestrator' },
     'escalation.md': { name: 'escalation.md', category: 'finalization', stage: 'approve', agent: 'orchestrator' },
     'merge.md': { name: 'merge.md', category: 'finalization', stage: 'merge', agent: 'orchestrator' },
     'changes.patch': { name: 'changes.patch', category: 'finalization', stage: 'merge', agent: 'orchestrator' },
@@ -92,6 +110,7 @@ const currentRound = (board) => Math.max(0, board.rounds.length - (board.stages.
 // done. A file that changed after being READY becomes UPDATED.
 export function syncRunFiles(board, runDir, config) {
   const now = nowIso();
+  const roles = producers(board);
   const running = runningRoles(board);
   const seen = new Set();
   for (const rel of walk(runDir)) {
@@ -104,7 +123,7 @@ export function syncRunFiles(board, runDir, config) {
     }
     const id = artifactId(board.runId, 'run', rel);
     seen.add(id);
-    const meta = describeRunFile(rel, config);
+    const meta = describeRunFile(rel, config, roles);
     let a = board.artifacts.find((x) => x.id === id);
     const hash = st.size <= 8 * 1024 * 1024 ? sha256(readFileSync(abs)) : `size:${st.size}:${st.mtimeMs}`;
     if (!a) {
@@ -135,7 +154,7 @@ export function syncRunFiles(board, runDir, config) {
 export function expectRunFile(board, rel, config, extra = {}) {
   const id = artifactId(board.runId, 'run', rel);
   if (board.artifacts.some((a) => a.id === id)) return id;
-  board.artifacts.push({ id, runId: board.runId, kind: 'run-file', path: rel, ...describeRunFile(rel, config), fileType: fileType(rel), status: 'PENDING', ...extra });
+  board.artifacts.push({ id, runId: board.runId, kind: 'run-file', path: rel, ...describeRunFile(rel, config, producers(board)), fileType: fileType(rel), status: 'PENDING', ...extra });
   return id;
 }
 
@@ -156,7 +175,7 @@ export function registerRound(board, round) {
     if (!a) {
       a = {
         id, runId: board.runId, kind: 'git-file', path: f.path, name: f.path.split('/').pop(), category: 'implementation',
-        group: isTestPath(f.path) ? 'tests' : 'changed', stage: 'build', agent: 'builder', fileType: fileType(f.path),
+        group: isTestPath(f.path) ? 'tests' : 'changed', stage: 'build', agent: producers(board).build, fileType: fileType(f.path),
         createdAt: round.committedAt, versions: [],
       };
       board.artifacts.push(a);

@@ -64,9 +64,15 @@ export function defaultUsageSources(repoDir, home = os.homedir()) {
   return profiles.map((p) => path.join(home, p, 'projects', slug)).filter((d) => existsSync(d));
 }
 
+const clampInt = (v, lo, hi, fallback) => (Number.isInteger(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
+const LOCAL_URL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i;
+
 // The plugin's defaults with the repository's factory/config.json on top.
-// Agents and required plugins always come from the plugin: they must match
-// its agent files.
+// Agents, run profiles and plugins always come from the plugin: they must
+// match its agent files, and a repository must not be able to swap in its
+// own agents or weaken a profile. A repository may only choose its default
+// profile, add high-risk paths, set an observed-token warning, bound the
+// check and experiment timeouts and name a local QA URL.
 export function loadConfig(factoryDir = DEFAULT_FACTORY_DIR, { pluginDir = PLUGIN_DIR, repoDir = path.dirname(factoryDir) } = {}) {
   const base = readJson(path.join(pluginDir, 'config.json'), {}) ?? {};
   const raw = readJson(factoryPaths(factoryDir).config, {}) ?? {};
@@ -74,14 +80,32 @@ export function loadConfig(factoryDir = DEFAULT_FACTORY_DIR, { pluginDir = PLUGI
   const usage = { staleMs: 8000, pricing: null, ...pick('usage') };
   if (!Array.isArray(usage.sources)) usage.sources = defaultUsageSources(repoDir);
   const revisionMax = [raw.revisionMax, base.revisionMax].find(Number.isInteger) ?? 2;
+  const bp = base.policy ?? {};
+  const rp = raw.policy ?? {};
+  const strings = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.length) : []);
+  const warn = [rp.observedTokenWarning, bp.observedTokenWarning].find((v) => Number.isInteger(v) && v > 0) ?? null;
+  const qaUrl = [raw.qa?.url, base.qa?.url].find((u) => typeof u === 'string' && LOCAL_URL.test(u)) ?? null;
   return {
     dashboard: { host: '127.0.0.1', port: 4100, pollMs: 2000, usagePollMs: 5000, ...pick('dashboard') },
     revisionMax,
     agents: base.agents ?? {},
+    profiles: base.profiles ?? {},
+    policy: {
+      defaultProfile: ['auto', 'fast', 'standard', 'full'].includes(rp.defaultProfile) ? rp.defaultProfile : ['auto', 'fast', 'standard', 'full'].includes(bp.defaultProfile) ? bp.defaultProfile : 'auto',
+      // Additive only: the plugin's list plus the repository's.
+      highRiskPaths: [...strings(bp.highRiskPaths), ...strings(rp.highRiskPaths)],
+      observedTokenWarning: warn,
+    },
+    checks: { timeoutSec: clampInt(raw.checks?.timeoutSec, 10, 3600, clampInt(base.checks?.timeoutSec, 10, 3600, 600)) },
+    experiment: {
+      maxTrials: clampInt(raw.experiment?.maxTrials, 1, 20, clampInt(base.experiment?.maxTrials, 1, 20, 5)),
+      trialTimeoutSec: clampInt(raw.experiment?.trialTimeoutSec, 10, 1800, clampInt(base.experiment?.trialTimeoutSec, 10, 1800, 300)),
+    },
+    qa: { url: qaUrl },
     usage,
     files: { maxBytes: 512 * 1024, ...pick('files') },
     worktree: { links: ['node_modules'], ...pick('worktree') },
-    plugins: { required: [], bundled: [], orchestratorSkills: [], ...(base.plugins ?? {}) },
+    plugins: { bundled: [], ...(base.plugins ?? {}) },
   };
 }
 

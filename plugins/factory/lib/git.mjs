@@ -150,7 +150,7 @@ export function isSecretPath(p) {
 
 // Added lines that look like a live credential: formats specific enough that
 // a match is almost never anything else.
-const SECRET_CONTENT = [
+export const SECRET_CONTENT = [
   /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----/,
   /\b[rs]k_live_[0-9A-Za-z]{16,}/, // Stripe secret and restricted keys
   /\bwhsec_[0-9A-Za-z]{24,}/, // Stripe webhook signing secrets

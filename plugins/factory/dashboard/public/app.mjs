@@ -30,7 +30,7 @@ const S = {
   drawer: null,
 };
 
-const ROLE_ORDER = ['spec-writer', 'builder', 'security', 'ux', 'ui-design', 'code', 'approver'];
+const ROLE_ORDER = ['planner', 'spec-writer', 'fast-builder', 'lean-builder', 'builder', 'lean-reviewer', 'code', 'security', 'ux', 'ui-design', 'approver'];
 const MODEL_NAME = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 const modelName = (m) => MODEL_NAME[m] ?? m ?? '—';
 const famOf = (id) => (/opus/i.test(id) ? 'Opus' : /sonnet/i.test(id) ? 'Sonnet' : /haiku/i.test(id) ? 'Haiku' : 'Other');
@@ -83,12 +83,21 @@ function renderAlerts() {
 
 function renderRun() {
   const { board } = S.state;
-  const docs = ['spec.md', 'plan.md', 'build.md', 'approval.md', 'escalation.md', 'merge.md'].map(runFile).filter(Boolean);
-  section('run', { f: board.feature, runId: board.runId, branch: board.branch, start: board.startCommit, fb: board.factoryBranch, wt: board.worktree, rev: board.revision, createdAt: board.createdAt, endedAt: board.endedAt, docs: docs.map((d) => [d.id, d.status]), open: S.requestOpen, status: board.status }, () => {
+  const { policy } = S.state;
+  const docs = ['brief.md', 'spec.md', 'plan.md', 'build.md', 'approval-check.md', 'approval.md', 'escalation.md', 'merge.md'].map(runFile).filter(Boolean);
+  section('run', { f: board.feature, runId: board.runId, branch: board.branch, start: board.startCommit, fb: board.factoryBranch, wt: board.worktree, rev: board.revision, createdAt: board.createdAt, endedAt: board.endedAt, docs: docs.map((d) => [d.id, d.status]), open: S.requestOpen, status: board.status, p: policy && [policy.profile, policy.requested, policy.history?.length, policy.checks?.commands?.length], ck: board.checks?.length }, () => {
     if (!board.runId) {
       return `<div class="empty-state"><h2>No factory run yet</h2><p>Start one from Claude Code with <code>/factory &lt;feature request&gt;</code>. This page updates by itself.</p></div>`;
     }
-    const label = { 'spec.md': 'View Spec', 'plan.md': 'View Plan', 'build.md': 'View build.md', 'approval.md': 'View approval', 'escalation.md': 'View escalation', 'merge.md': 'View merge notes' };
+    const label = { 'brief.md': 'View brief', 'spec.md': 'View Spec', 'plan.md': 'View Plan', 'build.md': 'View build.md', 'approval-check.md': 'View evidence check', 'approval.md': 'View approval', 'escalation.md': 'View escalation', 'merge.md': 'View merge notes' };
+    const upgrades = (policy?.history ?? []).filter((h) => h.from && h.from !== h.to);
+    const latest = new Map();
+    for (const c of board.checks ?? []) latest.set(c.id, c);
+    const checkRows = (policy?.checks?.commands ?? []).map((c) => {
+      const r = latest.get(c.id);
+      const status = !r ? 'PENDING' : r.exitCode === 0 && !r.timedOut && !r.refused && !r.dirtied?.length ? 'PASS' : 'FAILED';
+      return `<li>${chip(status, !r ? 'Not run' : status === 'PASS' ? 'Exit 0' : r.refused ? 'Refused' : r.timedOut ? 'Timed out' : r.dirtied?.length ? 'Changed files' : `Exit ${r.exitCode}`)} <span class="mono small">${esc(c.id)} ${esc(c.command)}</span>${r ? ` <span class="muted small">at <span class="mono">${esc(short(r.commit))}</span></span>` : ''}</li>`;
+    });
     const req = board.feature?.request ?? '';
     const long = req.length > 220;
     return `<div class="run-head">
@@ -101,25 +110,49 @@ function renderRun() {
       <div><dt>Started from</dt><dd><span class="mono">${esc(board.branch)}</span> @ <span class="mono">${esc(short(board.startCommit))}</span></dd></div>
       <div><dt>Factory branch</dt><dd class="mono">${esc(board.factoryBranch ?? '—')}</dd></div>
       <div><dt>Worktree</dt><dd class="mono">${esc(board.worktree ?? '—')}</dd></div>
+      <div><dt>Profile</dt><dd>${policy ? `${esc(policy.profile)}${policy.legacy ? ' <span class="muted small">(run from before profiles)</span>' : ''}${policy.requested && policy.requested !== policy.profile && !upgrades.length ? ` <span class="muted small">(requested ${esc(policy.requested)})</span>` : ''}${upgrades.length ? `<div class="small muted">${upgrades.map((h) => `${esc(h.from)} → ${esc(h.to)} (${esc(h.trigger ?? 'upgrade')})`).join(' · ')}</div>` : ''}` : '—'}</dd></div>
       <div><dt>Revisions</dt><dd>${board.revision.round} of ${board.revision.max}${board.revision.human ? ` · ${board.revision.human} by you` : ''}</dd></div>
       <div><dt>Started</dt><dd>${esc(when(board.createdAt))}</dd></div>
       <div><dt>${board.endedAt ? 'Ended' : 'Updated'}</dt><dd>${esc(when(board.endedAt ?? board.updatedAt))}</dd></div>
-    </dl>`;
+    </dl>
+    ${policy?.reasons?.length ? `<p class="small muted">Why ${esc(policy.profile)}: ${esc(policy.reasons.join('; '))}</p>` : ''}
+    ${checkRows.length ? `<h3 class="h3">Checks</h3><ul class="changes">${checkRows.join('')}</ul>` : policy && !policy.legacy ? '<p class="small muted">No checks recorded for this run.</p>' : ''}`;
   });
 }
 
 function renderWorkflowSection() {
   const { board, config } = S.state;
-  section('workflow-body', { st: board.stages, ag: Object.fromEntries(Object.entries(board.agents).map(([k, v]) => [k, v.status])), rv: board.reviews.at(-1)?.results, rev: board.revision, ap: board.approval, status: board.status, rounds: board.rounds.map((r) => r.label), arts: board.artifacts.filter((a) => a.kind === 'run-file').map((a) => [a.path, a.status]), feat: Boolean(board.feature), wt: board.factoryBranch }, () => renderWorkflow(board, config));
+  section('workflow-body', { st: board.stages, ag: Object.fromEntries(Object.entries(board.agents).map(([k, v]) => [k, v.status])), rv: board.reviews.at(-1)?.results, rev: board.revision, ap: board.approval, status: board.status, rounds: board.rounds.map((r) => r.label), arts: board.artifacts.filter((a) => a.kind === 'run-file').map((a) => [a.path, a.status]), feat: Boolean(board.feature), wt: board.factoryBranch }, () => renderWorkflow(board, config, S.state.policy, S.state.areas));
 }
 
 function usageRole(role) {
   return S.usage?.windows?.run?.byAgent?.find((r) => r.role === role) ?? null;
 }
 
+// Planned against observed sessions for the selected run. Missing records
+// are said to be missing, never shown as zero.
+function runMetaLine(m) {
+  const s = m.sessions;
+  const parts = [
+    `profile ${esc(m.profile)}`,
+    `sessions ${s.started}${s.planned != null ? ` of ${s.planned} planned` : ''}${s.resumed ? ` · ${s.resumed} resumed` : ''}${s.retries ? ` · ${s.retries} retried` : ''}`,
+    `helpers ${m.helpers.observed}${m.helpers.planned != null ? ` (up to ${m.helpers.planned} planned)` : ''}`,
+    `${m.rounds} round${m.rounds === 1 ? '' : 's'} · ${m.passes} review pass${m.passes === 1 ? '' : 'es'}`,
+  ];
+  const skills = Object.entries(m.skillsInvoked ?? {});
+  return `<p class="small muted">${parts.join(' · ')}${skills.length ? ` · skills invoked: ${esc(skills.map(([k, v]) => `${k}×${v}`).join(', '))}` : ''}</p>
+    ${s.withoutRecords.length ? `<p class="small text-warn">No session records yet for ${esc(s.withoutRecords.join(', '))}: this run's totals are partial, not zero.</p>` : ''}
+    ${m.warning ? `<p class="small text-warn">Observed ${num(m.warning.observed)} tokens, over the ${num(m.warning.threshold)} warning threshold. ${esc(m.warning.note)}</p>` : ''}`;
+}
+
 function renderAgents() {
   const { board, config } = S.state;
-  const roles = ROLE_ORDER.filter((r) => config.agents[r]).concat(Object.keys(config.agents).filter((r) => !ROLE_ORDER.includes(r)));
+  // The run's own roles (and any that recorded a session); every role when
+  // no run is selected.
+  const p = S.state.policy;
+  const inRun = p ? new Set([p.roles.spec, p.roles.build, p.roles.approve, ...Object.values(p.reviewers.roleByArea)].filter(Boolean)) : null;
+  const roles = ROLE_ORDER.filter((r) => config.agents[r]).concat(Object.keys(config.agents).filter((r) => !ROLE_ORDER.includes(r)))
+    .filter((r) => !inRun || inRun.has(r) || board.agents[r]?.sessions.length);
   const sig = { a: board.agents, u: S.usage?.windows?.run?.byAgent?.map((r) => [r.role, r.total, r.observedModels]), status: board.status, orch: board.orchestrator };
   section('agents-body', sig, () => {
     const row = (role, label, configured, status, sessions, u) => {
@@ -136,8 +169,10 @@ function renderAgents() {
     };
     const rows = roles.map((role) => {
       const a = board.agents[role];
-      return row(role, config.agents[role].label, config.agents[role].model, a?.status ?? 'IDLE', a?.sessions.length ?? 0, usageRole(role));
+      return row(role, config.agents[role].label, p?.models?.[role]?.model ?? config.agents[role].model, a?.status ?? 'IDLE', a?.sessions.length ?? 0, usageRole(role));
     });
+    const desc = usageRole('descendant');
+    if (desc) rows.push(row('descendant', 'Helpers (unattributed)', null, null, desc.sessions, desc));
     const orch = usageRole('orchestrator');
     rows.push(row('orchestrator', 'Orchestrator', null, board.runId ? (board.status === 'RUNNING' ? 'RUNNING' : 'DONE') : 'IDLE', board.orchestrator?.sessionId ? 1 : 0, orch));
     return `<div class="table-wrap"><table class="table"><thead><tr><th scope="col">Agent</th><th scope="col">Model</th><th scope="col">Status</th><th scope="col" class="num hide-sm">Sessions</th><th scope="col" class="num">Tokens</th><th scope="col" class="num hide-sm">Share</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
@@ -147,16 +182,24 @@ function renderAgents() {
 
 function renderReviews() {
   const { board, config } = S.state;
-  const areas = Object.values(config.agents).filter((a) => a.stage === 'review');
-  section('reviews-body', { r: board.reviews, c: board.requestedChanges, rounds: board.rounds.map((r) => [r.round, r.label, r.commit]), arts: board.artifacts.filter((a) => a.category === 'review').map((a) => [a.id, a.status]) }, () => {
-    if (!board.reviews.length) return '<p class="empty">No review pass yet. The four reviewers run in parallel after each committed build.</p>';
+  const p = S.state.policy;
+  const AREA = { security: 'Security', ux: 'UX', 'ui-design': 'UI Design', code: 'Code' };
+  // Columns: the areas this run's passes recorded, plus its required ones.
+  const seen = new Set([...(p?.reviewers.required ?? []), ...board.reviews.flatMap((x) => Object.keys(x.results))]);
+  const areas = (S.state.areas ?? Object.keys(AREA)).filter((a) => seen.has(a)).map((a) => ({ area: a, label: config.agents[p?.reviewers.roleByArea?.[a]]?.label ?? AREA[a] ?? a }));
+  section('reviews-body', { r: board.reviews, c: board.requestedChanges, rounds: board.rounds.map((r) => [r.round, r.label, r.commit]), arts: board.artifacts.filter((a) => a.category === 'review').map((a) => [a.id, a.status]), p: p && [p.profile, p.reviewers.required] }, () => {
+    const skipped = Object.entries(p?.reviewers.skipped ?? {});
+    const note = skipped.length ? `<p class="small muted">Not reviewed in this run: ${skipped.map(([a, why]) => `${esc(AREA[a] ?? a)} — ${esc(why)}`).join(' · ')}</p>` : '';
+    if (!board.reviews.length) return `<p class="empty">No review pass yet. ${p?.reviewers.required.length ? `Required for this run: ${esc(p.reviewers.required.map((a) => AREA[a] ?? a).join(', '))}, after each committed build.` : 'Reviews start after the first committed build.'}</p>${note}`;
     const rows = board.reviews.map((p) => {
       const round = board.rounds.find((r) => r.round === p.round);
       return `<tr><th scope="row"><div>Pass ${p.pass}</div><div class="small muted">${esc(round?.label ?? `Round ${p.round}`)} · <span class="mono">${esc(short(p.commit))}</span></div></th>${areas
         .map((a) => {
           const r = p.results[a.area];
           const art = r?.artifactId ? artById(r.artifactId) : null;
-          const inner = chip(r?.status ?? 'PENDING', r?.status === 'RUNNING' ? 'Running' : statusLabel(r?.status ?? 'PENDING'));
+          if (!r) return '<td><span class="muted small">not in this pass</span></td>';
+          const inner = chip(r.status, r.status === 'RUNNING' ? 'Running' : r.carried ? 'Pass (carried)' : statusLabel(r.status));
+          if (r.status === 'SKIPPED') return `<td>${inner}${r.reason ? `<div class="small muted">${esc(r.reason)}</div>` : ''}</td>`;
           return `<td>${isReady(art) ? `<button type="button" class="cell-btn" data-open-artifact="${esc(art.id)}" aria-label="View ${esc(a.label)} review, pass ${p.pass}: ${esc(r.status)}">${inner}<span class="view-hint">View</span></button>` : inner}${r?.note ? `<div class="small text-warn">${esc(r.note)}</div>` : ''}</td>`;
         })
         .join('')}</tr>`;
@@ -166,6 +209,7 @@ function renderReviews() {
     const older = board.requestedChanges.filter((c) => c.pass !== last);
     const item = (c) => `<li><span class="chip chip-${c.severity === 'blocker' ? 'bad' : 'warn'}">${esc(c.severity)}</span> <span class="muted">${esc(c.area)}</span> ${esc(c.summary)}${c.artifactId && isReady(artById(c.artifactId)) ? ` <button type="button" class="link-btn" data-open-artifact="${esc(c.artifactId)}">report</button>` : ''}</li>`;
     return `<div class="table-wrap"><table class="table review-table"><thead><tr><th scope="col">Pass</th>${areas.map((a) => `<th scope="col">${esc(a.label)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>
+      ${note}
       ${changes.length ? `<h3 class="h3">Requested changes · pass ${last}</h3><ul class="changes">${changes.map(item).join('')}</ul>` : ''}
       ${older.length ? `<details class="older"><summary>Earlier requested changes (${older.length})</summary><ul class="changes">${older.map((c) => item({ ...c, summary: `pass ${c.pass}: ${c.summary}` })).join('')}</ul></details>` : ''}`;
   });
@@ -262,6 +306,7 @@ function renderUsage() {
     const cost = w.cost?.available ? `<strong>~$${w.cost.usd.toFixed(2)}</strong> <span class="muted">${esc(w.cost.note)}</span>` : `<span class="muted">${esc(w.cost?.reason ?? 'Unavailable')}</span>`;
     return `<p class="small muted usage-range">${esc(w.label)} · ${esc(range)} · times in ${esc(timeZone())}${w.partial ? ` · <span class="text-warn">partial: ${num(t.missing)} records had no usage data</span>` : ''}</p>
       ${S.window === '5h' ? `<p class="small muted">${esc(w.note ?? '')}</p>` : ''}
+      ${S.window === 'run' && u.run ? runMetaLine(u.run) : ''}
       <div class="stats">${stat('Total processed', t.total)}${stat('Input', t.input)}${stat('Output', t.output)}${stat('Cache write', t.cacheWrite)}${stat('Cache read', t.cacheRead)}${stat('Requests', t.requests, 'API messages')}</div>
       <div class="usage-grid">
         <div><h3 class="h3">By model</h3><div class="table-wrap"><table class="table"><thead><tr><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">Output</th><th scope="col" class="num hide-sm">Cache write</th><th scope="col" class="num hide-sm">Cache read</th><th scope="col" class="num">Total</th><th scope="col">Share</th></tr></thead><tbody>${modelRows}</tbody></table></div></div>
@@ -271,7 +316,7 @@ function renderUsage() {
       <dl class="usage-foot">
         <div><dt>Plan quota</dt><dd><span class="muted">${esc(u.quota?.label ?? 'Unavailable')}</span> <span class="small muted">${esc(u.quota?.note ?? '')}</span></dd></div>
         <div><dt>Estimated cost</dt><dd>${cost}</dd></div>
-        <div><dt>How it is counted</dt><dd class="small muted">Each API message counts once (deduplicated by message and request id, largest snapshot kept). Total processed = input + output + cache write + cache read; cache reads are re-used context, billed at a lower rate than input.</dd></div>
+        <div><dt>How it is counted</dt><dd class="small muted">Each API message counts once (deduplicated by message and request id, largest snapshot kept). Total processed = input + output + cache write + cache read. Cache reads are re-used context: billed at a lower rate than input and counted toward usage limits, so cached input is not free. Records arrive after the fact, so a run can pass a warning threshold before it shows here.</dd></div>
       </dl>`;
   });
 }

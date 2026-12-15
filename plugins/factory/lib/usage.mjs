@@ -4,8 +4,10 @@
 //   <session>.jsonl                          main threads (the orchestrator)
 //   <session>/subagents/agent-<id>.jsonl     one file per subagent
 //   <session>/subagents/agent-<id>.meta.json its agent type
-// Only assistant records are read, and only their ids, model, timestamp and
-// the four usage counters are kept. No prompt or message text is stored.
+// Only assistant records are read, and only their ids, model, timestamp,
+// the four usage counters, the names of skills invoked with the Skill tool
+// and the agent types spawned with the Agent tool are kept (metadata). No
+// prompt, message or tool-input text is stored.
 //
 // Aggregation formula (per deduplicated API message):
 //   key   = message.id + "|" + requestId   (record uuid when message.id is absent)
@@ -15,7 +17,9 @@
 //           message; taking the max counts each message once)
 //   total processed = input + output + cache write + cache read
 // Each message counts once in every window, however many files or parses
-// it appears in.
+// it appears in. Cache reads are billed at a reduced rate and count toward
+// usage limits: cached input is not free. Total processed is a sum of
+// counters, not a quota and not a bill.
 
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +27,7 @@ import { expandHome, factoryPaths } from './config.mjs';
 import { STAGES, stageAt } from './board.mjs';
 import { readJson, writeJsonAtomic } from './fsutil.mjs';
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const FIELDS = ['i', 'o', 'cw', 'cr'];
 export const FAMILIES = ['Opus', 'Sonnet', 'Haiku'];
 
@@ -55,7 +59,7 @@ function listSourceFiles(sources) {
         for (const f of readdirSync(sub)) {
           const m = /^agent-([A-Za-z0-9_-]+)\.jsonl$/.exec(f);
           if (!m) continue;
-          files.push({ file: path.join(sub, f), kind: 'subagent', agentId: m[1], metaFile: path.join(sub, `agent-${m[1]}.meta.json`) });
+          files.push({ file: path.join(sub, f), kind: 'subagent', agentId: m[1], parent: e.name, metaFile: path.join(sub, `agent-${m[1]}.meta.json`) });
           count++;
         }
       }
@@ -65,8 +69,29 @@ function listSourceFiles(sources) {
   return { files, report };
 }
 
+const NAME = /^[A-Za-z0-9_.:@/-]{1,120}$/;
+
+// The tool uses worth counting, by tool-use id: skill names and spawned
+// agent types. Names only.
+function toolUses(content) {
+  const sk = {};
+  const sp = {};
+  if (!Array.isArray(content)) return { sk, sp };
+  for (const c of content) {
+    if (c?.type !== 'tool_use' || typeof c.id !== 'string') continue;
+    const inp = c.input ?? {};
+    if (c.name === 'Skill') {
+      const n = [inp.skill, inp.command, inp.name].find((v) => typeof v === 'string' && NAME.test(v.replace(/^\//, '')));
+      if (n) sk[c.id] = n.replace(/^\//, '');
+    } else if (c.name === 'Agent' || c.name === 'Task') {
+      sp[c.id] = typeof inp.subagent_type === 'string' && NAME.test(inp.subagent_type) ? inp.subagent_type : 'general-purpose';
+    }
+  }
+  return { sk, sp };
+}
+
 // Parse one transcript line into a usage record, or null.
-export function parseRecord(line, fallbackAgentId = null) {
+export function parseRecord(line, fallbackAgentId = null, parentSession = null) {
   if (!line.includes('"assistant"')) return null;
   let r;
   try {
@@ -81,11 +106,15 @@ export function parseRecord(line, fallbackAgentId = null) {
   if (key === '|') return null;
   const u = msg.usage;
   const num = (v) => (Number.isFinite(v) && v >= 0 ? v : 0);
+  const { sk, sp } = toolUses(msg.content);
   return {
     key,
     m: msg.model,
     t: r.timestamp ?? null,
     s: r.sessionId ?? null,
+    p: parentSession,
+    ...(Object.keys(sk).length ? { sk } : {}),
+    ...(Object.keys(sp).length ? { sp } : {}),
     a: r.agentId ?? (r.isSidechain ? fallbackAgentId : null) ?? fallbackAgentId,
     u: Boolean(u && typeof u === 'object'),
     i: num(u?.input_tokens),
@@ -110,6 +139,16 @@ export function mergeRecord(records, rec) {
     }
   }
   if (rec.u && !cur.u) cur.u = changed = true;
+  for (const f of ['sk', 'sp']) {
+    if (!rec[f]) continue;
+    for (const [k, v] of Object.entries(rec[f])) {
+      if ((cur[f] ??= {})[k] === undefined) {
+        cur[f][k] = v;
+        changed = true;
+      }
+    }
+  }
+  if (!cur.p && rec.p) cur.p = rec.p;
   if (rec.t && (!cur.t || rec.t < cur.t)) cur.t = rec.t;
   if (!cur.a && rec.a) cur.a = rec.a;
   return changed;
@@ -161,7 +200,7 @@ export function refreshUsageIndex(ctx, { cacheFile } = {}) {
     if (st.size === entry.offset) continue;
     const { text, consumed } = readNew(f.file, entry.offset, st.size);
     for (const line of text.split('\n')) {
-      const rec = line && parseRecord(line, f.agentId);
+      const rec = line && parseRecord(line, f.agentId, f.parent ?? null);
       if (rec) mergeRecord(idx.records, rec);
     }
     entry.offset += consumed;
@@ -222,7 +261,18 @@ export function attribute(rec, ai) {
   const t = iso(rec.t);
   if (rec.a) {
     const sessions = ai.agents.get(rec.a);
-    if (!sessions) return { runId: null, role: 'other-subagent' };
+    if (!sessions) {
+      // A subagent the board never recorded (a helper spawned by a factory
+      // agent, or the orchestrator's own) whose records sit under the
+      // orchestrator's session during the run: inside the run, unattributed.
+      const parent = rec.p ?? rec.s;
+      for (const o of ai.orchestrators) {
+        if (o.sessionId === parent && t >= o.from && (!o.to || t <= o.to) && !waitingAt(o.board, t)) {
+          return { runId: o.runId, role: 'descendant', stage: stageAt(o.board, t), round: roundAt(o.board, t), agentId: rec.a };
+        }
+      }
+      return { runId: null, role: 'other-subagent' };
+    }
     // A resumed agent keeps its id: the session whose start is the latest
     // one at or before this message (with a little grace for the gap
     // between spawning and recording) owns it.
@@ -279,9 +329,14 @@ function estimateCost(byModel, pricing) {
   return { available: true, estimate: true, usd: total, byModel: rows, note: 'API-equivalent estimate from configured per-million-token prices. Not a subscription charge.' };
 }
 
-export const ROLE_LABELS = { orchestrator: 'Orchestrator', 'other-main': 'Main sessions outside factory runs', 'other-subagent': 'Other subagents (not factory)' };
+export const ROLE_LABELS = {
+  orchestrator: 'Orchestrator',
+  descendant: 'Helpers and other subagents of this run (unattributed)',
+  'other-main': 'Main sessions outside factory runs',
+  'other-subagent': 'Other subagents (not factory)',
+};
 
-function summarize(entries, { config, board, label, key, from, to, pricing }) {
+function summarize(entries, { config, board, label, key, from, to, pricing, agentTypes = {} }) {
   const totals = zero();
   const models = new Map(FAMILIES.map((f) => [f, { family: f, ids: new Set(), ...zero() }]));
   const agents = new Map();
@@ -328,9 +383,12 @@ function summarize(entries, { config, board, label, key, from, to, pricing }) {
       share: ag ? share(ag.total) : 0,
     });
   }
-  for (const role of ['other-main', 'other-subagent']) {
+  for (const role of ['descendant', 'other-main', 'other-subagent']) {
     const ag = agents.get(role);
-    if (ag) rows.push({ role, label: ROLE_LABELS[role], unattributed: true, configuredModel: null, observedModels: [...ag.observed].sort(), status: null, sessions: ag.sessions.size, ...(({ observed, sessions, role: _r, ...t }) => t)(ag), share: share(ag.total) });
+    if (!ag) continue;
+    const types = {};
+    for (const id of ag.sessions) types[agentTypes[id] ?? 'unknown'] = (types[agentTypes[id] ?? 'unknown'] ?? 0) + 1;
+    rows.push({ role, label: ROLE_LABELS[role], unattributed: true, configuredModel: null, observedModels: [...ag.observed].sort(), status: null, sessions: ag.sessions.size, ...(ag.sessions.size ? { types } : {}), ...(({ observed, sessions, role: _r, ...t }) => t)(ag), share: share(ag.total) });
   }
 
   const roundLabel = (n) => board?.rounds?.find((r) => r.round === n)?.label ?? (n === 0 ? 'Initial build' : `Round ${n}`);
@@ -338,11 +396,65 @@ function summarize(entries, { config, board, label, key, from, to, pricing }) {
     key, label, from, to,
     totals,
     partial: totals.missing > 0,
+    notes: {
+      cacheRead: 'Cache reads are billed at a reduced rate and count toward usage limits: cached input is not free.',
+      total: 'Total processed is input + output + cache write + cache read. It is not your quota and not your bill.',
+    },
     byModel,
     byAgent: rows,
     byStage: STAGES.filter((s) => stages.has(s)).map((s) => ({ stage: s, ...stages.get(s), share: share(stages.get(s).total) })),
     byRound: [...rounds.keys()].sort((a, b) => a - b).map((n) => ({ round: n, label: roundLabel(n), ...rounds.get(n), share: share(rounds.get(n).total) })),
     cost: estimateCost(byModel, pricing),
+  };
+}
+
+// What the run planned and what was observed: sessions, helpers, retries,
+// rounds, capabilities, skills invoked and agents spawned. A recorded
+// session with no records makes the run's numbers partial; missing
+// telemetry is never counted as zero.
+export function runMeta(board, entries, { agentTypes = {}, config } = {}) {
+  if (!board?.runId) return null;
+  const p = board.policy;
+  const sessions = Object.entries(board.agents).flatMap(([role, a]) => a.sessions.map((s) => ({ role, ...s })));
+  const seen = new Set(entries.map((e) => e.r.a).filter(Boolean));
+  const missing = sessions.filter((s) => s.agentId && !s.resumed && !seen.has(s.agentId)).map((s) => `${s.role} (${s.agentId})`);
+  const descendants = new Set(entries.filter((e) => e.att.role === 'descendant').map((e) => e.r.a));
+  const count = (f) => {
+    const out = {};
+    for (const e of entries) for (const v of Object.values(e.r[f] ?? {})) out[v] = (out[v] ?? 0) + 1;
+    return out;
+  };
+  const total = entries.reduce((n, e) => n + e.r.i + e.r.o + e.r.cw + e.r.cr, 0);
+  const warnAt = p?.budget?.observedTokenWarning ?? config?.policy?.observedTokenWarning ?? null;
+  return {
+    profile: p?.profile ?? 'legacy',
+    policyVersion: p?.version ?? 0,
+    sessions: {
+      planned: p?.budget?.initialSessions ?? null,
+      started: sessions.length,
+      fresh: sessions.filter((s) => !s.resumed && !s.retry).length,
+      resumed: sessions.filter((s) => s.resumed).length,
+      retries: sessions.filter((s) => s.retry).length,
+      withoutAgentId: sessions.filter((s) => !s.agentId).length,
+      withoutRecords: missing,
+    },
+    helpers: {
+      planned: p?.budget?.helpers ?? null,
+      observed: descendants.size,
+      types: [...descendants].reduce((o, id) => ({ ...o, [agentTypes[id] ?? 'unknown']: (o[agentTypes[id] ?? 'unknown'] ?? 0) + 1 }), {}),
+      note: 'Subagents the board never recorded, found under the orchestrator session during the run. Which factory agent spawned each is not recorded, so they stay unattributed.',
+    },
+    rounds: board.rounds.length,
+    passes: board.reviews.length,
+    revisions: board.revision.round + board.revision.human,
+    capabilities: (p?.capabilities ?? []).map((c) => ({ id: c.id, role: c.role, mode: c.mode })),
+    skillsInvoked: count('sk'),
+    agentSpawns: count('sp'),
+    upgrades: (p?.history ?? []).filter((h) => h.from && h.from !== h.to).map((h) => ({ from: h.from, to: h.to, trigger: h.trigger })),
+    warning: warnAt && total > warnAt
+      ? { threshold: warnAt, observed: total, note: 'Observed after the fact from session records Claude Code writes as it goes, so it arrives late and the run may already be past the threshold. A warning, not a cap.' }
+      : null,
+    partial: missing.length > 0,
   };
 }
 
@@ -357,12 +469,15 @@ export function buildReport(index, { config, boards, runId, now = Date.now() }) 
   const block = currentFiveHourBlock(all.map((e) => e.r.t), now);
   const nowIsoStr = new Date(now).toISOString();
   const windows = {
-    run: summarize(all.filter((e) => runId && e.att.runId === runId), { config, board, key: 'run', label: 'This run', from: board?.createdAt ?? null, to: board?.endedAt ?? null, pricing }),
+    run: summarize(all.filter((e) => runId && e.att.runId === runId), { config, board, key: 'run', label: 'This run', from: board?.createdAt ?? null, to: board?.endedAt ?? null, pricing, agentTypes: index.agentTypes ?? {} }),
     '5h': summarize(block ? all.filter((e) => e.r.t >= block.from && e.r.t < block.to) : [], { config, board, key: '5h', label: 'Current 5-hour window', from: block?.from ?? null, to: block?.to ?? null, pricing }),
     '24h': summarize(all.filter((e) => e.r.t >= since(86400e3)), { config, board, key: '24h', label: 'Last 24 hours', from: since(86400e3), to: nowIsoStr, pricing }),
     '7d': summarize(all.filter((e) => e.r.t >= since(7 * 86400e3)), { config, board, key: '7d', label: 'Last 7 days', from: since(7 * 86400e3), to: nowIsoStr, pricing }),
     all: summarize(all, { config, board, key: 'all', label: 'All local history', from: all.reduce((m, e) => (e.r.t && (!m || e.r.t < m) ? e.r.t : m), null), to: nowIsoStr, pricing }),
   };
+  const meta = runMeta(board, all.filter((e) => runId && e.att.runId === runId), { agentTypes: index.agentTypes ?? {}, config });
+  if (meta?.partial) windows.run.partial = true;
+  windows.run.telemetry = !available ? 'unavailable' : windows.run.partial ? 'partial' : 'complete';
   windows['5h'].note = block
     ? 'Calculated locally from your session records (ccusage-style 5-hour block). It is not your plan\'s usage allowance.'
     : 'No messages in the last 5 hours, so no local 5-hour block is open.';
@@ -373,6 +488,7 @@ export function buildReport(index, { config, boards, runId, now = Date.now() }) 
     sources: index.sources,
     records: all.length,
     quota: { available: false, label: 'Unavailable', note: 'No supported local source reports your plan\'s quota or reset time.' },
+    run: meta,
     windows,
   };
 }
@@ -390,7 +506,7 @@ export function collectUsage(ctx, { boards, runId, now } = {}) {
     perRun[att.runId] ??= zero();
     add(perRun[att.runId], r);
   }
-  const summary = { generatedAt: report.generatedAt, runId, available: report.available, sources: report.sources, quota: report.quota, windows: report.windows, runs: perRun };
+  const summary = { generatedAt: report.generatedAt, runId, available: report.available, sources: report.sources, quota: report.quota, run: report.run, windows: report.windows, runs: perRun };
   writeJsonAtomic(factoryPaths(ctx.factoryDir).usage, summary);
   return { report, index };
 }

@@ -1,6 +1,6 @@
 # House rules for this repository
 
-Every factory agent reads this file, completely, together with the plugin's factory rules (`fac.mjs rules` prints both paths). This file holds what is specific to this repository; the factory rules hold the process and safety rules that are the same everywhere. When the repository changes, edit this file.
+Every factory agent reads this file, completely, together with the plugin's factory policy (`fac.mjs rules` prints both paths). This file holds what is specific to this repository; the factory policy holds the process and safety rules that are the same everywhere. When the repository changes, edit this file.
 
 `/factory init` fills every FILL section from the repository itself: real versions, real paths, real commands. Remove each FILL marker once its section is written; `fac.mjs preflight` refuses to start a run while any marker is left.
 
@@ -35,7 +35,7 @@ Run every command **inside the worktree**.
 
 ## Review focus for this repository
 
-<!-- FILL: per area (security, ux, ui-design, code), what this repository adds to the generic focus in the factory rules: its auth helpers, tenancy model, UI components, data-call error handling, protected paths -->
+<!-- FILL: per area (security, ux, ui-design, code), what this repository adds to the generic focus in the factory's review policy: its auth helpers, tenancy model, UI components, data-call error handling, protected paths -->
 
 - **security:**
 - **ux:**

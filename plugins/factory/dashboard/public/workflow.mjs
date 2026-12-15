@@ -6,8 +6,14 @@ import { esc } from './util.mjs';
 
 const MODEL = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 
-function nodeStates(board, config) {
+// Before a run has a policy (idle board), the seven-role layout of the full
+// profile is shown greyed out.
+const IDLE_POLICY = { profile: null, roles: { spec: 'spec-writer', build: 'builder', approve: 'approver' }, reviewers: { required: [], roleByArea: {}, skipped: {} } };
+const AREA_LABEL = { security: 'Security', ux: 'UX', 'ui-design': 'UI Design', code: 'Code' };
+
+function nodeStates(board, config, policy, areas) {
   const st = board.stages;
+  const roles = policy.roles;
   const a = board.agents;
   const art = (rel) => board.artifacts.find((x) => x.kind === 'run-file' && x.path === rel);
   const ready = (x) => x && (x.status === 'READY' || x.status === 'UPDATED');
@@ -20,49 +26,75 @@ function nodeStates(board, config) {
   };
   const stageTone = (s) => ({ ACTIVE: 'run', DONE: 'ok', CHANGES: 'warn', WAITING: 'warn', BLOCKED: 'bad' })[s] ?? 'idle';
   const pass = board.reviews.at(-1);
-  const model = (role) => MODEL[config.agents[role]?.model] ?? config.agents[role]?.model ?? '';
+  const model = (role) => MODEL[policy.models?.[role]?.model ?? config.agents[role]?.model] ?? policy.models?.[role]?.model ?? config.agents[role]?.model ?? '';
   const n = {};
   n.request = { title: 'Feature request', sub: board.feature ? 'Received' : 'Waiting for /factory', tone: board.runId ? 'ok' : 'idle', open: art('request.md') };
   n.worktree = { title: 'Isolated worktree', sub: board.worktree ? `Created from ${String(board.startCommit ?? '').slice(0, 7)}` : 'Not created', tone: stageTone(st.worktree) };
-  n.spec = { title: 'Spec Writer', sub: `${model('spec-writer')} · ${a['spec-writer']?.status === 'RUNNING' ? 'writing' : st.spec === 'DONE' ? 'done' : st.spec === 'BLOCKED' ? 'blocked' : 'pending'}`, tone: agentTone('spec-writer', 'spec') };
+  const specRole = roles.spec;
+  n.spec = specRole
+    ? { title: config.agents[specRole]?.label ?? specRole, sub: `${model(specRole)} · ${a[specRole]?.status === 'RUNNING' ? 'writing' : st.spec === 'DONE' ? 'done' : st.spec === 'BLOCKED' ? 'blocked' : 'pending'}`, tone: agentTone(specRole, 'spec') }
+    : { title: 'Brief', sub: `orchestrator · ${st.spec === 'SKIPPED' ? 'no planning session' : 'pending'}`, tone: st.spec === 'SKIPPED' ? 'mute' : 'idle', open: ready(art('brief.md')) ? art('brief.md') : null };
   const spec = art('spec.md');
   const plan = art('plan.md');
   // Older runs had no plan.md: once the spec stage is done, an absent plan
   // (as opposed to a FAILED one) does not hold the documents back.
   const docsReady = ready(spec) && (ready(plan) || (!plan && st.spec === 'DONE'));
   const docsFailed = spec?.status === 'FAILED' || plan?.status === 'FAILED';
-  const docsWriting = spec?.status === 'WRITING' || plan?.status === 'WRITING' || a['spec-writer']?.status === 'RUNNING';
-  n.docs = {
-    title: plan || !spec ? 'spec.md + plan.md' : 'spec.md',
-    sub: docsReady ? 'Ready to read' : docsFailed ? 'Missing' : docsWriting ? 'Writing' : 'Pending',
-    tone: docsReady ? 'ok' : docsFailed ? 'bad' : docsWriting ? 'run' : 'idle',
-    open: ready(spec) ? spec : null,
-  };
+  const docsWriting = spec?.status === 'WRITING' || plan?.status === 'WRITING' || (specRole && a[specRole]?.status === 'RUNNING');
+  if (specRole === 'spec-writer') {
+    n.docs = {
+      title: plan || !spec ? 'spec.md + plan.md' : 'spec.md',
+      sub: docsReady ? 'Ready to read' : docsFailed ? 'Missing' : docsWriting ? 'Writing' : 'Pending',
+      tone: docsReady ? 'ok' : docsFailed ? 'bad' : docsWriting ? 'run' : 'idle',
+      open: ready(spec) ? spec : null,
+    };
+  } else {
+    // planner → plan.md; no planning session → the brief is the contract
+    const doc = specRole ? plan : art('brief.md');
+    n.docs = {
+      title: specRole ? 'plan.md' : 'brief.md',
+      sub: ready(doc) ? 'Ready to read' : doc?.status === 'FAILED' ? 'Missing' : docsWriting ? 'Writing' : 'Pending',
+      tone: ready(doc) ? 'ok' : doc?.status === 'FAILED' ? 'bad' : docsWriting ? 'run' : 'idle',
+      open: ready(doc) ? doc : null,
+    };
+  }
+  const buildRole = roles.build;
   const builderRound = board.rounds.length - (st.build === 'ACTIVE' ? 0 : 1);
   n.builder = {
-    title: 'Builder',
-    sub: `${model('builder')} · ${st.build === 'ACTIVE' ? (board.rounds.length ? `revision ${board.revision.pending === 'human' ? 'by you' : board.revision.round}` : 'building') : board.rounds.length ? board.rounds.at(-1).label.toLowerCase() : 'pending'}`,
+    title: config.agents[buildRole]?.label ?? 'Builder',
+    sub: `${model(buildRole)} · ${st.build === 'ACTIVE' ? (board.rounds.length ? `revision ${board.revision.pending === 'human' ? 'by you' : board.revision.round}` : 'building') : board.rounds.length ? board.rounds.at(-1).label.toLowerCase() : 'pending'}`,
     tone: st.build === 'ACTIVE' ? 'run' : stageTone(st.build),
     open: ready(art('build.md')) ? art('build.md') : null,
     round: builderRound,
   };
-  for (const [role, cfg] of Object.entries(config.agents)) {
-    if (cfg.stage !== 'review') continue;
-    const r = pass?.results?.[cfg.area];
+  // One node per review area: the run's reviewer for a required area, or
+  // the recorded reason it is skipped. Nothing is inferred from config.
+  for (const area of areas) {
+    const role = policy.reviewers.roleByArea[area] ?? null;
+    const r = pass?.results?.[area];
     const report = r?.artifactId ? board.artifacts.find((x) => x.id === r.artifactId) : null;
-    n[role] = {
-      title: cfg.label,
-      sub: `${model(role)} · ${r ? (r.status === 'RUNNING' ? 'reviewing' : r.status === 'PENDING' ? 'pending' : r.status) : 'pending'}`,
-      tone: r ? ({ RUNNING: 'run', PASS: 'ok', CHANGES: 'warn' })[r.status] ?? 'idle' : 'idle',
-      open: ready(report) ? report : null,
-    };
+    const skipped = r?.status === 'SKIPPED' || (policy.profile && !policy.reviewers.required.includes(area));
+    n[`area-${area}`] = skipped
+      ? { title: AREA_LABEL[area] ?? area, sub: 'skipped', tone: 'mute', reason: r?.reason ?? policy.reviewers.skipped?.[area] ?? 'not required for this run' }
+      : {
+          title: role ? config.agents[role]?.label ?? role : AREA_LABEL[area] ?? area,
+          sub: `${role ? `${model(role)} · ` : ''}${r ? (r.status === 'RUNNING' ? 'reviewing' : r.status === 'PENDING' ? 'pending' : r.carried ? 'PASS (carried)' : r.status) : 'pending'}`,
+          tone: r ? ({ RUNNING: 'run', PASS: 'ok', CHANGES: 'warn' })[r.status] ?? 'idle' : 'idle',
+          open: ready(report) ? report : null,
+        };
   }
-  n.wait = { title: 'Wait for all four', sub: pass ? `pass ${pass.pass}${st.review === 'DONE' ? ' · all PASS' : st.review === 'CHANGES' ? ' · changes' : st.review === 'BLOCKED' ? ' · still CHANGES' : ''}` : 'no reviews yet', tone: stageTone(st.review) };
+  const required = policy.reviewers.required.length;
+  n.wait = { title: policy.profile ? `Wait for ${required} required review${required === 1 ? '' : 's'}` : 'Wait for required reviews', sub: pass ? `pass ${pass.pass}${st.review === 'DONE' ? ' · all PASS' : st.review === 'CHANGES' ? ' · changes' : st.review === 'BLOCKED' ? ' · still CHANGES' : ''}` : 'no reviews yet', tone: stageTone(st.review) };
+  if (roles.approve === 'checks') {
+    const doc = art('approval-check.md');
+    const ok = board.approval.decision === 'APPROVE' && board.approval.by === 'checks';
+    n.approver = { title: 'Evidence check', sub: `no model · ${ok ? 'APPROVE' : st.approve === 'BLOCKED' ? 'missing evidence' : st.approve === 'ACTIVE' ? 'checking' : 'pending'}`, tone: ok ? 'ok' : st.approve === 'BLOCKED' ? 'bad' : stageTone(st.approve), open: ready(doc) ? doc : null };
+  }
   const ap = art('approval.md');
   // The approver's own decision, even after a human approved over it.
   const decided = a.approver?.sessions?.at(-1)?.result;
   const apDecision = a.approver?.status === 'RUNNING' ? null : ['APPROVE', 'ESCALATE'].includes(decided) ? decided : null;
-  n.approver = { title: 'Approver', sub: `${model('approver')} · ${a.approver?.status === 'RUNNING' ? 'checking' : apDecision ?? 'pending'}`, tone: a.approver?.status === 'RUNNING' ? 'run' : apDecision === 'APPROVE' ? 'ok' : apDecision === 'ESCALATE' ? 'warn' : a.approver?.status === 'FAILED' ? 'bad' : 'idle', open: ready(ap) ? ap : null };
+  if (!n.approver) n.approver = { title: 'Approver', sub: `${model('approver')} · ${a.approver?.status === 'RUNNING' ? 'checking' : apDecision ?? 'pending'}`, tone: a.approver?.status === 'RUNNING' ? 'run' : apDecision === 'APPROVE' ? 'ok' : apDecision === 'ESCALATE' ? 'warn' : a.approver?.status === 'FAILED' ? 'bad' : 'idle', open: ready(ap) ? ap : null };
   const mergeDoc = art('merge.md');
   n.apply = { title: 'Apply changes — unstaged', sub: st.merge === 'DONE' ? 'Merged back' : st.merge === 'BLOCKED' ? 'Blocked' : board.status === 'APPROVED' ? 'Ready to apply' : 'Pending', tone: stageTone(st.merge === 'PENDING' && board.status === 'APPROVED' ? 'ACTIVE' : st.merge), open: ready(mergeDoc) ? mergeDoc : null };
   const esc_ = art('escalation.md');
@@ -73,9 +105,9 @@ function nodeStates(board, config) {
 }
 
 function node(id, x, y, w, h, n) {
-  const open = n.open ? ` data-open-artifact="${esc(n.open.id)}" tabindex="0" role="button" aria-label="${esc(`${n.title}: open ${n.open.name}`)}"` : ` role="img" aria-label="${esc(`${n.title}: ${n.sub}`)}"`;
+  const open = n.open ? ` data-open-artifact="${esc(n.open.id)}" tabindex="0" role="button" aria-label="${esc(`${n.title}: open ${n.open.name}`)}"` : ` role="img" aria-label="${esc(`${n.title}: ${n.sub}${n.reason ? ` (${n.reason})` : ''}`)}"`;
   return `<g class="wf-node wf-${n.tone}${n.open ? ' wf-link' : ''}" data-node="${id}"${open}>
-<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
+${n.reason ? `<title>${esc(n.reason)}</title>` : ''}<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10"/>
 ${n.tone === 'run' ? `<circle class="wf-pulse" cx="${x + w - 14}" cy="${y + 14}" r="4"/>` : ''}
 <text x="${x + 14}" y="${y + h / 2 - 3}" class="wf-title">${esc(n.title)}</text>
 <text x="${x + 14}" y="${y + h / 2 + 14}" class="wf-sub">${esc(n.sub)}${n.open ? ' ›' : ''}</text>
@@ -174,8 +206,8 @@ function narrow(n, board, reviewers) {
   return `<svg class="wf wf-narrow" viewBox="0 0 360 ${y}" role="group" aria-label="Factory workflow">${DEFS}${parts.join('')}${nodes.join('')}</svg>`;
 }
 
-export function renderWorkflow(board, config) {
-  const n = nodeStates(board, config);
-  const reviewers = Object.entries(config.agents).filter(([, a]) => a.stage === 'review').map(([role]) => role);
-  return wide(n, board, reviewers) + narrow(n, board, reviewers);
+export function renderWorkflow(board, config, policy = null, areas = ['security', 'ux', 'ui-design', 'code']) {
+  const n = nodeStates(board, config, policy ?? IDLE_POLICY, areas);
+  const keys = areas.map((a) => `area-${a}`);
+  return wide(n, board, keys) + narrow(n, board, keys);
 }

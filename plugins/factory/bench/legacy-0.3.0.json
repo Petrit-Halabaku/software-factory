@@ -1,0 +1,98 @@
+{
+  "version": "0.3.0",
+  "commit": "657c15a1bfd36074076633cc63a998898aa2bc33",
+  "measuredFrom": "git show 657c15a:<path>",
+  "note": "Every agent read rules.md completely before working; the orchestrator loaded SKILL.md whole plus superpowers:dispatching-parallel-agents and superpowers:requesting-code-review once per run.",
+  "orchestratorSkills": [
+    "superpowers:dispatching-parallel-agents",
+    "superpowers:requesting-code-review"
+  ],
+  "helpers": {
+    "spec-writer": [
+      "feature-dev:code-explorer",
+      "feature-dev:code-architect"
+    ],
+    "code": [
+      "feature-dev:code-reviewer"
+    ]
+  },
+  "files": {
+    "skills/factory/SKILL.md": {
+      "bytes": 17437,
+      "bodyBytes": 17135,
+      "sha256": "a997c812541d43475e1e8516f6292a844eda74e6ea840d5252c9673b33365878"
+    },
+    "rules.md": {
+      "bytes": 15120,
+      "bodyBytes": 15120,
+      "sha256": "dcca6a77100baaed6b0369eec876f5e4569c53d90283508f77ebb286da86e5de"
+    },
+    "agents/spec-writer.md": {
+      "bytes": 3974,
+      "bodyBytes": 3552,
+      "sha256": "bedbe6b3702489b15be6b80b423f97c3b77933fb726e40b1438f7bfa97427559",
+      "preloads": [
+        "superpowers:brainstorming",
+        "superpowers:writing-plans",
+        "andrej-karpathy-skills:karpathy-guidelines",
+        "understand-anything:understand-explain"
+      ]
+    },
+    "agents/builder.md": {
+      "bytes": 3852,
+      "bodyBytes": 3251,
+      "sha256": "e573cce18c2d5fc260e6e714df815f8c337752d688697da33030e397ad8ffb2f",
+      "preloads": [
+        "superpowers:executing-plans",
+        "superpowers:test-driven-development",
+        "superpowers:systematic-debugging",
+        "superpowers:verification-before-completion",
+        "superpowers:receiving-code-review",
+        "andrej-karpathy-skills:karpathy-guidelines",
+        "frontend-design:frontend-design",
+        "simplify"
+      ]
+    },
+    "agents/security.md": {
+      "bytes": 3124,
+      "bodyBytes": 2686,
+      "sha256": "ab6ccfd741cd5f9297c07771765271b4a32cf7dd62dbaa3157e16c4c6e39649a",
+      "preloads": [
+        "superpowers:verification-before-completion"
+      ]
+    },
+    "agents/ux.md": {
+      "bytes": 1673,
+      "bodyBytes": 1312,
+      "sha256": "e8b618a97c268d1250bd6c2cb26377722fba773674f1b1e6973a6c8149846395"
+    },
+    "agents/ui-design.md": {
+      "bytes": 2028,
+      "bodyBytes": 1588,
+      "sha256": "50bbbd0f510f8ced46452e1fe5c53b931ad47c5c8427ec65c2befc73db4e0ac6",
+      "preloads": [
+        "frontend-design:frontend-design"
+      ]
+    },
+    "agents/code.md": {
+      "bytes": 2928,
+      "bodyBytes": 2376,
+      "sha256": "2c5787ce99206d725838a49cd842455428e9724bc368fe31125820b4ba9af795",
+      "preloads": [
+        "code-review",
+        "superpowers:verification-before-completion",
+        "andrej-karpathy-skills:karpathy-guidelines",
+        "understand-anything:understand-diff"
+      ]
+    },
+    "agents/approver.md": {
+      "bytes": 2760,
+      "bodyBytes": 2333,
+      "sha256": "57714db1d4d7f043af394987b9120d2f029a00937e9a3f5038fb6249a61c1c47",
+      "preloads": [
+        "superpowers:verification-before-completion",
+        "understand-anything:understand-diff"
+      ]
+    }
+  }
+}

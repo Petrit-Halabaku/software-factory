@@ -8,21 +8,76 @@
     "ux": { "agent": "factory:ux", "label": "UX", "model": "sonnet", "stage": "review", "area": "ux" },
     "ui-design": { "agent": "factory:ui-design", "label": "UI Design", "model": "sonnet", "stage": "review", "area": "ui-design" },
     "code": { "agent": "factory:code", "label": "Code", "model": "sonnet", "stage": "review", "area": "code" },
-    "approver": { "agent": "factory:approver", "label": "Approver", "model": "opus", "stage": "approve" }
+    "approver": { "agent": "factory:approver", "label": "Approver", "model": "opus", "stage": "approve" },
+    "planner": { "agent": "factory:planner", "label": "Planner", "model": "sonnet", "stage": "spec" },
+    "lean-builder": { "agent": "factory:lean-builder", "label": "Builder (standard)", "model": "sonnet", "stage": "build" },
+    "fast-builder": { "agent": "factory:fast-builder", "label": "Builder (fast)", "model": "sonnet", "stage": "build" },
+    "lean-reviewer": { "agent": "factory:lean-reviewer", "label": "Code (focused)", "model": "sonnet", "stage": "review", "area": "code" }
   },
+  "profiles": {
+    "fast": {
+      "description": "One builder and one independent code reviewer; deterministic approval from the brief's checks and the review.",
+      "spec": null,
+      "build": "fast-builder",
+      "reviewers": { "code": "lean-reviewer" },
+      "alwaysReview": ["code"],
+      "approve": "checks",
+      "revisionMax": 1,
+      "maxRetries": 1,
+      "helpers": {},
+      "models": {
+        "fast-builder": { "model": "sonnet", "effort": "medium" },
+        "lean-reviewer": { "model": "sonnet", "effort": "medium" }
+      }
+    },
+    "standard": {
+      "description": "A planner only when the brief leaves the shape open, a builder, and only the specialist reviews the change needs; deterministic approval.",
+      "spec": "planner",
+      "build": "lean-builder",
+      "reviewers": { "code": "lean-reviewer", "security": "security", "ux": "ux", "ui-design": "ui-design" },
+      "alwaysReview": ["code"],
+      "approve": "checks",
+      "revisionMax": 2,
+      "maxRetries": 1,
+      "helpers": {},
+      "models": {
+        "planner": { "model": "sonnet", "effort": "high" },
+        "lean-builder": { "model": "sonnet", "effort": "high" },
+        "lean-reviewer": { "model": "sonnet", "effort": "medium" },
+        "security": { "model": "opus", "effort": "high" },
+        "ux": { "model": "sonnet", "effort": "medium" },
+        "ui-design": { "model": "sonnet", "effort": "medium" }
+      }
+    },
+    "full": {
+      "description": "The comprehensive workflow: spec writer, builder, code and security reviews always, UX and UI reviews for user-facing changes (all four with --all-reviewers), and the approver.",
+      "spec": "spec-writer",
+      "build": "builder",
+      "reviewers": { "code": "code", "security": "security", "ux": "ux", "ui-design": "ui-design" },
+      "alwaysReview": ["code", "security"],
+      "approve": "approver",
+      "revisionMax": null,
+      "maxRetries": 1,
+      "helpers": { "spec-writer": 2, "code": 1 },
+      "models": {
+        "spec-writer": { "model": "opus", "effort": null },
+        "builder": { "model": "opus", "effort": "high" },
+        "security": { "model": "opus", "effort": null },
+        "ux": { "model": "sonnet", "effort": null },
+        "ui-design": { "model": "sonnet", "effort": null },
+        "code": { "model": "sonnet", "effort": null },
+        "approver": { "model": "opus", "effort": null }
+      }
+    }
+  },
+  "policy": { "defaultProfile": "auto", "highRiskPaths": [], "observedTokenWarning": null },
+  "checks": { "timeoutSec": 600 },
+  "experiment": { "maxTrials": 5, "trialTimeoutSec": 300 },
+  "qa": { "url": null },
   "usage": { "staleMs": 8000, "pricing": null },
   "files": { "maxBytes": 524288 },
   "worktree": { "links": ["node_modules"] },
   "plugins": {
-    "required": [
-      { "id": "superpowers@claude-plugins-official", "marketplace": "anthropics/claude-plugins-official" },
-      { "id": "feature-dev@claude-plugins-official", "marketplace": "anthropics/claude-plugins-official" },
-      { "id": "frontend-design@claude-plugins-official", "marketplace": "anthropics/claude-plugins-official" },
-      { "id": "claude-code-setup@claude-plugins-official", "marketplace": "anthropics/claude-plugins-official" },
-      { "id": "andrej-karpathy-skills@karpathy-skills", "marketplace": "forrestchang/andrej-karpathy-skills" },
-      { "id": "understand-anything@understand-anything", "marketplace": "Lum1104/Understand-Anything" }
-    ],
-    "bundled": ["code-review", "simplify"],
-    "orchestratorSkills": ["superpowers:dispatching-parallel-agents", "superpowers:requesting-code-review", "superpowers:diagnosing-superpowers"]
+    "bundled": ["code-review", "simplify"]
   }
 }

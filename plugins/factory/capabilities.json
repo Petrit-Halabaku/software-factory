@@ -1,0 +1,765 @@
+{
+  "version": 1,
+  "verifiedAt": "2026-12-14",
+  "note": "Each capability has one owner. Modes: 'preload' (the agent file's skills: list), 'on-demand' (the role invokes the installed skill with the Skill tool), 'read' (the role reads the installed SKILL.md, as the upstream's Claude Code adapter instructs, because the Skill tool refuses it), 'helper' (a plugin subagent), 'never' (the upstream is never run). When the upstream is not installed, or the role is not in nativeRoles, the role gets the factory's attributed adaptation (methods/<id>.md) instead, and reports must not claim the upstream ran.",
+  "sources": {
+    "gstack": {
+      "name": "gstack",
+      "repository": "https://github.com/garrytan/gstack",
+      "revision": "6bcdf07b377d",
+      "maintainer": "Garry Tan and contributors",
+      "license": "MIT",
+      "host": "Claude Code (user skills linked into ~/.claude/skills by gstack's ./setup), Codex CLI and others",
+      "installation": "Upstream documents: git clone https://github.com/garrytan/gstack.git ~/.claude/skills/gstack && cd ~/.claude/skills/gstack && ./setup (needs Bun; registers hooks in ~/.claude/settings.json). The factory never runs it."
+    },
+    "pstack": {
+      "name": "pstack",
+      "repository": "https://github.com/cursor/plugins/tree/main/pstack",
+      "revision": "0a7e681e52d4",
+      "version": "0.15.51",
+      "maintainer": "Lauren Tan (Cursor)",
+      "license": "MIT",
+      "host": "Cursor-native; Claude Code through the plugin pstack@cursor-plugins and its docs/harness/claude-code.md adapter",
+      "installation": "claude plugin marketplace add cursor/plugins && claude plugin install pstack@cursor-plugins"
+    },
+    "mattpocock": {
+      "name": "Matt Pocock's skills",
+      "repository": "https://github.com/mattpocock/skills",
+      "revision": "dc4eb4d7e5e8",
+      "version": "1.3.2",
+      "maintainer": "Matt Pocock",
+      "license": "MIT",
+      "host": "Claude Code plugin mattpocock-skills",
+      "installation": "claude plugin install mattpocock-skills@claude-plugins-official"
+    },
+    "karpathy-guidelines": {
+      "name": "andrej-karpathy-skills (karpathy-guidelines)",
+      "repository": "https://github.com/forrestchang/andrej-karpathy-skills",
+      "revision": "2c606141936f",
+      "version": "1.0.0",
+      "maintainer": "forrestchang; community-maintained, derived from Andrej Karpathy's public observations on LLM coding, not written or maintained by Andrej Karpathy",
+      "license": "MIT in plugin.json; the repository has no license file",
+      "host": "Claude Code plugin andrej-karpathy-skills@karpathy-skills",
+      "installation": "claude plugin marketplace add forrestchang/andrej-karpathy-skills && claude plugin install andrej-karpathy-skills@karpathy-skills"
+    },
+    "autoresearch": {
+      "name": "autoresearch",
+      "repository": "https://github.com/karpathy/autoresearch",
+      "revision": "228791fb499a",
+      "maintainer": "Andrej Karpathy",
+      "license": "none declared",
+      "host": "none: program.md is instructions for an agent inside a single-GPU training repository",
+      "installation": "not installable as a skill; the factory uses its own interpretation (methods/measured-experiment.md)"
+    },
+    "superpowers": {
+      "name": "superpowers",
+      "repository": "https://github.com/anthropics/claude-plugins-official",
+      "revision": null,
+      "maintainer": "Jesse Vincent (obra); listed in Anthropic's official marketplace",
+      "license": "MIT",
+      "host": "Claude Code plugin superpowers@claude-plugins-official",
+      "installation": "claude plugin install superpowers@claude-plugins-official"
+    },
+    "feature-dev": {
+      "name": "feature-dev",
+      "repository": "https://github.com/anthropics/claude-plugins-official",
+      "revision": null,
+      "maintainer": "Anthropic",
+      "license": "see the marketplace",
+      "host": "Claude Code plugin feature-dev@claude-plugins-official",
+      "installation": "claude plugin install feature-dev@claude-plugins-official"
+    },
+    "frontend-design": {
+      "name": "frontend-design",
+      "repository": "https://github.com/anthropics/claude-plugins-official",
+      "revision": null,
+      "maintainer": "Anthropic",
+      "license": "see the marketplace",
+      "host": "Claude Code plugin frontend-design@claude-plugins-official",
+      "installation": "claude plugin install frontend-design@claude-plugins-official"
+    },
+    "understand-anything": {
+      "name": "Understand-Anything",
+      "repository": "https://github.com/Lum1104/Understand-Anything",
+      "revision": null,
+      "maintainer": "Lum1104",
+      "license": "see the repository",
+      "host": "Claude Code plugin understand-anything@understand-anything",
+      "installation": "claude plugin marketplace add Lum1104/Understand-Anything && claude plugin install understand-anything@understand-anything"
+    },
+    "claude-code": {
+      "name": "Claude Code bundled skills",
+      "repository": null,
+      "revision": null,
+      "maintainer": "Anthropic",
+      "license": "part of Claude Code",
+      "host": "Claude Code",
+      "installation": "bundled"
+    }
+  },
+  "marketplaces": {
+    "claude-plugins-official": "anthropics/claude-plugins-official",
+    "karpathy-skills": "forrestchang/andrej-karpathy-skills",
+    "understand-anything": "Lum1104/Understand-Anything",
+    "cursor-plugins": "cursor/plugins"
+  },
+  "capabilities": [
+    {
+      "id": "minimal-change",
+      "title": "Minimal, explicit changes",
+      "source": "karpathy-guidelines",
+      "owner": "andrej-karpathy-skills:karpathy-guidelines",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "andrej-karpathy-skills@karpathy-skills",
+        "skill": "karpathy-guidelines"
+      },
+      "native": "preload",
+      "adaptation": "methods/minimal-change.md",
+      "inline": true,
+      "when": "always",
+      "roles": {
+        "fast": [
+          "fast-builder"
+        ],
+        "standard": [
+          "planner",
+          "lean-builder"
+        ],
+        "full": [
+          "spec-writer",
+          "builder",
+          "code"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Method only; never a reason to skip an acceptance criterion."
+      ],
+      "overlaps": [
+        {
+          "with": "pstack principle-subtract-before-you-add, principle-minimize-reader-load",
+          "decision": "not loaded: karpathy-guidelines owns minimal change"
+        }
+      ],
+      "nativeRoles": [
+        "spec-writer",
+        "builder",
+        "code"
+      ],
+      "note": "Lean roles get the inline adaptation, so the fast and standard profiles do not depend on the plugin being installed."
+    },
+    {
+      "id": "focused-review",
+      "title": "Focused, evidence-backed code review",
+      "source": "gstack",
+      "owner": "gstack /review",
+      "upstream": {
+        "skill": "review",
+        "path": "review/SKILL.md"
+      },
+      "provider": null,
+      "native": "never",
+      "nativeWhyNot": "/review fixes code itself, fetches origin, may send the diff to a second model under the user's login, writes ~/.gstack state and asks the user; a factory reviewer is read-only and decides alone.",
+      "adaptation": "methods/focused-review.md",
+      "inline": true,
+      "when": "always",
+      "roles": {
+        "fast": [
+          "lean-reviewer"
+        ],
+        "standard": [
+          "lean-reviewer"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Read-only: report, never fix.",
+        "Review the worktree diff only, never origin."
+      ],
+      "overlaps": [
+        {
+          "with": "code-review (Claude Code bundled) and feature-dev:code-reviewer",
+          "decision": "the full profile's code reviewer keeps those; lean reviewers use this; no agent gets both"
+        }
+      ]
+    },
+    {
+      "id": "browser-qa",
+      "title": "Report-only browser QA",
+      "source": "gstack",
+      "owner": "gstack /qa-only",
+      "upstream": {
+        "skill": "qa-only",
+        "path": "qa-only/SKILL.md"
+      },
+      "provider": {
+        "kind": "user-skill",
+        "skill": "qa-only"
+      },
+      "native": "on-demand",
+      "adaptation": null,
+      "when": "opt-in",
+      "optIn": "browser-qa",
+      "requiresConfig": "qa.url",
+      "roles": {
+        "standard": [
+          "ux"
+        ],
+        "full": [
+          "ux"
+        ]
+      },
+      "sideEffects": [
+        "launches gstack's local browser binary against qa.url",
+        "writes gstack state under ~/.gstack",
+        "gstack telemetry only if the human opted in to it"
+      ],
+      "restrictions": [
+        "Only /qa-only (report-only); never /qa, which edits code.",
+        "Only against factory/config.json qa.url, which the human runs; never start a server."
+      ],
+      "overlaps": [
+        {
+          "with": "ux reviewer's static review",
+          "decision": "browser QA adds evidence to the ux report; the ux reviewer still owns the verdict"
+        }
+      ]
+    },
+    {
+      "id": "architecture",
+      "title": "Shape before code",
+      "source": "pstack",
+      "owner": "pstack:architect",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "pstack@cursor-plugins",
+        "skill": "architect"
+      },
+      "native": "read",
+      "adaptation": "methods/architecture.md",
+      "inline": true,
+      "when": "broad",
+      "roles": {
+        "standard": [
+          "planner"
+        ],
+        "full": [
+          "spec-writer"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "pstack skills set disable-model-invocation, so the Skill tool refuses them and they cannot be preloaded; pstack's Claude Code adapter says to Read the SKILL.md and follow it.",
+        "Do not run the arena skill (multi-model fan-out)."
+      ],
+      "overlaps": [
+        {
+          "with": "superpowers:brainstorming",
+          "decision": "no longer preloaded: it is interactive (asks the human and waits) and pstack architect owns weighing two shapes; feature-dev:code-architect stays a full-profile helper"
+        }
+      ]
+    },
+    {
+      "id": "root-cause-debugging",
+      "title": "Fix root causes",
+      "source": "pstack",
+      "owner": "pstack:principle-fix-root-causes",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "pstack@cursor-plugins",
+        "skill": "principle-fix-root-causes"
+      },
+      "native": "read",
+      "adaptation": "methods/root-cause-debugging.md",
+      "inline": true,
+      "when": "check-failure",
+      "roles": {
+        "standard": [
+          "lean-builder"
+        ],
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Only when a check fails for a reason you have not proved."
+      ],
+      "overlaps": [
+        {
+          "with": "superpowers:systematic-debugging",
+          "decision": "no longer preloaded into the builder"
+        },
+        {
+          "with": "mattpocock-skills:diagnosing-bugs",
+          "decision": "not loaded"
+        }
+      ]
+    },
+    {
+      "id": "spec-brief",
+      "title": "Spec by synthesis, no interview",
+      "source": "mattpocock",
+      "owner": "mattpocock-skills:to-spec",
+      "upstream": {
+        "skill": "to-spec",
+        "path": "skills/engineering/to-spec/SKILL.md"
+      },
+      "provider": null,
+      "native": "never",
+      "nativeWhyNot": "/to-spec publishes the spec to the project's issue tracker and is user-invoked only (disable-model-invocation).",
+      "adaptation": "methods/spec-brief.md",
+      "inline": true,
+      "when": "always",
+      "roles": {
+        "fast": [
+          "orchestrator"
+        ],
+        "standard": [
+          "orchestrator",
+          "planner"
+        ],
+        "full": [
+          "orchestrator"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Write the brief to factory/.cache/brief.md only; publish nothing."
+      ],
+      "overlaps": [
+        {
+          "with": "superpowers:writing-plans",
+          "decision": "the full profile's spec writer keeps writing-plans for plan.md; the brief and the planner use this"
+        }
+      ]
+    },
+    {
+      "id": "test-first",
+      "title": "Test-driven development",
+      "source": "mattpocock",
+      "owner": "mattpocock-skills:tdd",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "mattpocock-skills@claude-plugins-official",
+        "skill": "tdd"
+      },
+      "native": "on-demand",
+      "adaptation": "methods/test-first.md",
+      "inline": true,
+      "when": "logic",
+      "roles": {
+        "standard": [
+          "lean-builder"
+        ],
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Tests go in the worktree; never commit."
+      ],
+      "overlaps": [
+        {
+          "with": "superpowers:test-driven-development",
+          "decision": "no longer preloaded into the builder"
+        }
+      ]
+    },
+    {
+      "id": "domain-language",
+      "title": "Domain language",
+      "source": "mattpocock",
+      "owner": "mattpocock-skills:domain-modeling",
+      "provider": null,
+      "native": "never",
+      "nativeWhyNot": "domain-modeling writes GLOSSARY.md and ADRs into the repository; factory planners write only run documents.",
+      "adaptation": "methods/domain-language.md",
+      "inline": true,
+      "when": "always",
+      "roles": {
+        "full": [
+          "spec-writer"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Record terms in spec.md only; never write GLOSSARY.md or ADRs."
+      ],
+      "overlaps": []
+    },
+    {
+      "id": "measured-experiment",
+      "title": "Bounded keep-or-discard experiments",
+      "source": "autoresearch",
+      "owner": "karpathy/autoresearch program.md (interpretation)",
+      "provider": null,
+      "native": "never",
+      "nativeWhyNot": "autoresearch is a program.md for a single-GPU training repository that loops forever and commits and resets Git itself; the factory keeps only the idea of a fixed metric, a fixed budget and keep-or-discard.",
+      "adaptation": "methods/measured-experiment.md",
+      "inline": false,
+      "when": "experiment",
+      "roles": {
+        "standard": [
+          "lean-builder"
+        ],
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Only with fac start --experiment-metric; at most experiment.maxTrials trials; no GPU, training or dataset is ever required."
+      ],
+      "overlaps": []
+    },
+    {
+      "id": "revision-guidance",
+      "title": "Receiving review findings",
+      "source": "superpowers",
+      "owner": "superpowers:receiving-code-review",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "superpowers@claude-plugins-official",
+        "skill": "receiving-code-review"
+      },
+      "native": "on-demand",
+      "adaptation": "methods/revision-guidance.md",
+      "inline": true,
+      "when": "revision",
+      "roles": {
+        "fast": [
+          "fast-builder"
+        ],
+        "standard": [
+          "lean-builder"
+        ],
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Only in revision rounds."
+      ],
+      "overlaps": [],
+      "nativeRoles": [
+        "lean-builder",
+        "builder"
+      ],
+      "note": "The fast builder has no Skill tool, so it gets the inline adaptation."
+    },
+    {
+      "id": "design-method",
+      "title": "Frontend design",
+      "source": "frontend-design",
+      "owner": "frontend-design:frontend-design",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "frontend-design@claude-plugins-official",
+        "skill": "frontend-design"
+      },
+      "native": "on-demand",
+      "adaptation": "methods/design-method.md",
+      "inline": true,
+      "when": "ui",
+      "roles": {
+        "standard": [
+          "lean-builder"
+        ],
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "The repository's UI kit and neighbouring screens set the look."
+      ],
+      "overlaps": [
+        {
+          "with": "ui-design reviewer",
+          "decision": "the ui-design reviewer preloads frontend-design and runs only when the change is visual"
+        }
+      ]
+    },
+    {
+      "id": "design-review",
+      "title": "UI design review",
+      "source": "frontend-design",
+      "owner": "frontend-design:frontend-design",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "frontend-design@claude-plugins-official",
+        "skill": "frontend-design"
+      },
+      "native": "preload",
+      "adaptation": null,
+      "when": "ui",
+      "roles": {
+        "standard": [
+          "ui-design"
+        ],
+        "full": [
+          "ui-design"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [],
+      "overlaps": []
+    },
+    {
+      "id": "verification",
+      "title": "Verification before completion",
+      "source": "superpowers",
+      "owner": "superpowers:verification-before-completion",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "superpowers@claude-plugins-official",
+        "skill": "verification-before-completion"
+      },
+      "native": "preload",
+      "adaptation": null,
+      "when": "always",
+      "roles": {
+        "standard": [
+          "security"
+        ],
+        "full": [
+          "builder",
+          "security",
+          "code",
+          "approver"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [],
+      "overlaps": [
+        {
+          "with": "pstack principle-prove-it-works",
+          "decision": "not loaded; lean roles rely on fac checks-run, which runs the checks itself and binds them to the commit"
+        }
+      ]
+    },
+    {
+      "id": "plan-writing",
+      "title": "Implementation plans",
+      "source": "superpowers",
+      "owner": "superpowers:writing-plans",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "superpowers@claude-plugins-official",
+        "skill": "writing-plans"
+      },
+      "native": "preload",
+      "adaptation": null,
+      "when": "always",
+      "roles": {
+        "full": [
+          "spec-writer"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Plans go in the run directory, never docs/."
+      ],
+      "overlaps": []
+    },
+    {
+      "id": "plan-execution",
+      "title": "Executing plans",
+      "source": "superpowers",
+      "owner": "superpowers:executing-plans",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "superpowers@claude-plugins-official",
+        "skill": "executing-plans"
+      },
+      "native": "preload",
+      "adaptation": null,
+      "when": "always",
+      "roles": {
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [],
+      "overlaps": []
+    },
+    {
+      "id": "simplify-pass",
+      "title": "Simplify pass",
+      "source": "claude-code",
+      "owner": "simplify",
+      "provider": {
+        "kind": "bundled",
+        "skill": "simplify"
+      },
+      "native": "preload",
+      "adaptation": null,
+      "when": "always",
+      "roles": {
+        "full": [
+          "builder"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Do the angles yourself; the builder cannot spawn the cleanup agents."
+      ],
+      "overlaps": []
+    },
+    {
+      "id": "comprehensive-review",
+      "title": "Comprehensive code review",
+      "source": "claude-code",
+      "owner": "code-review",
+      "provider": {
+        "kind": "bundled",
+        "skill": "code-review"
+      },
+      "native": "preload",
+      "adaptation": null,
+      "when": "always",
+      "roles": {
+        "full": [
+          "code"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "On the worktree diff, never the current directory; report in the factory format."
+      ],
+      "overlaps": []
+    },
+    {
+      "id": "code-exploration",
+      "title": "Read-only helper agents",
+      "source": "feature-dev",
+      "owner": "feature-dev:code-explorer, code-architect, code-reviewer",
+      "provider": {
+        "kind": "plugin-agent",
+        "plugin": "feature-dev@claude-plugins-official",
+        "agents": [
+          "code-explorer",
+          "code-architect",
+          "code-reviewer"
+        ]
+      },
+      "native": "helper",
+      "adaptation": null,
+      "when": "always",
+      "roles": {
+        "full": [
+          "spec-writer",
+          "code"
+        ]
+      },
+      "sideEffects": [
+        "one subagent session per helper"
+      ],
+      "restrictions": [
+        "Helpers are read-only; their replies are input to check."
+      ],
+      "overlaps": []
+    },
+    {
+      "id": "impact-analysis",
+      "title": "Knowledge-graph impact analysis",
+      "source": "understand-anything",
+      "owner": "understand-anything:understand-diff",
+      "provider": {
+        "kind": "plugin-skill",
+        "plugin": "understand-anything@understand-anything",
+        "skill": "understand-diff"
+      },
+      "native": "on-demand",
+      "adaptation": null,
+      "when": "graph",
+      "roles": {
+        "full": [
+          "code",
+          "approver"
+        ]
+      },
+      "sideEffects": [],
+      "restrictions": [
+        "Only when <repo>/.understand-anything/knowledge-graph.json exists; never run /understand and never write the graph."
+      ],
+      "overlaps": [
+        {
+          "with": "pstack blast-radius",
+          "decision": "not loaded: understand-anything owns impact analysis"
+        }
+      ]
+    }
+  ],
+  "neverInvoke": [
+    {
+      "skill": "superpowers:finishing-a-development-branch",
+      "why": "merges, pushes or opens PRs; fac merge-back owns finishing"
+    },
+    {
+      "skill": "superpowers:using-git-worktrees",
+      "why": "fac start makes the worktree"
+    },
+    {
+      "skill": "superpowers:subagent-driven-development",
+      "why": "the factory loop is that pattern"
+    },
+    {
+      "skill": "superpowers:brainstorming",
+      "why": "asks the human and runs its own design loop; the brief and the planner own that step"
+    },
+    {
+      "skill": "superpowers:dispatching-parallel-agents",
+      "why": "fan-out; only the orchestrator spawns agents"
+    },
+    {
+      "skill": "security-review",
+      "why": "runs git diff origin/HEAD... on the human's branch"
+    },
+    {
+      "skill": "review",
+      "why": "gstack /review edits code and may send the diff to a second model"
+    },
+    {
+      "skill": "qa",
+      "why": "gstack /qa edits code"
+    },
+    {
+      "skill": "gstack-ship",
+      "why": "pushes and opens a PR"
+    },
+    {
+      "skill": "land-and-deploy",
+      "why": "merges and deploys"
+    },
+    {
+      "skill": "canary",
+      "why": "deploy monitoring"
+    },
+    {
+      "skill": "mattpocock-skills:to-spec",
+      "why": "publishes to the issue tracker"
+    },
+    {
+      "skill": "mattpocock-skills:to-tickets",
+      "why": "publishes to the issue tracker"
+    },
+    {
+      "skill": "mattpocock-skills:code-review",
+      "why": "fans out parallel subagents"
+    },
+    {
+      "skill": "pstack:swarm",
+      "why": "fans out parallel agents"
+    },
+    {
+      "skill": "pstack:arena",
+      "why": "multi-model fan-out"
+    }
+  ]
+}

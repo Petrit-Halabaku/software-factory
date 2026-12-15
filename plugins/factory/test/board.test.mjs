@@ -14,13 +14,19 @@ test('the idle board', () => {
   assert.equal(b.status, 'IDLE');
   assert.equal(b.runId, null);
   assert.deepEqual(Object.values(b.stages), Array(7).fill('PENDING'));
-  assert.deepEqual(Object.keys(b.agents), ['spec-writer', 'builder', 'security', 'ux', 'ui-design', 'code', 'approver']);
+  assert.deepEqual(Object.keys(b.agents), ['spec-writer', 'builder', 'security', 'ux', 'ui-design', 'code', 'approver', 'planner', 'lean-builder', 'fast-builder', 'lean-reviewer']);
+  assert.equal(b.version, 3);
+  assert.equal(b.policy, null);
+  assert.deepEqual(b.checks, []);
   assert.deepEqual(b.revision, { round: 0, max: 2, human: 0, pending: null });
   assert.deepEqual(RUN_STATUSES, ['IDLE', 'RUNNING', 'WAITING_FOR_HUMAN', 'APPROVED', 'MERGED', 'STOPPED']);
 });
 
 test('agent names and models: config, agent definitions and the board agree', () => {
-  const expected = { 'spec-writer': 'opus', builder: 'opus', security: 'opus', ux: 'sonnet', 'ui-design': 'sonnet', code: 'sonnet', approver: 'opus' };
+  const expected = {
+    'spec-writer': 'opus', builder: 'opus', security: 'opus', ux: 'sonnet', 'ui-design': 'sonnet', code: 'sonnet', approver: 'opus',
+    planner: 'sonnet', 'lean-builder': 'sonnet', 'fast-builder': 'sonnet', 'lean-reviewer': 'sonnet',
+  };
   for (const [role, model] of Object.entries(expected)) {
     const cfg = config.agents[role];
     assert.equal(cfg?.model, model, `config model for ${role}`);
@@ -33,7 +39,14 @@ test('agent names and models: config, agent definitions and the board agree', ()
     assert.equal(field('model'), model, `${file}: model`);
     assert.equal(emptyBoard(config).agents[role].model, model, `board model for ${role}`);
   }
-  assert.equal(Object.keys(config.agents).length, 7);
+  assert.equal(Object.keys(config.agents).length, 11);
+  // Every profile's per-call models name only known roles, and its roles exist.
+  for (const [name, prof] of Object.entries(config.profiles)) {
+    for (const role of [prof.spec, prof.build, ...Object.values(prof.reviewers), prof.approve === 'checks' ? null : prof.approve].filter(Boolean)) {
+      assert.ok(config.agents[role], `${name}: role ${role} is configured`);
+      assert.ok(prof.models[role], `${name}: a model for ${role}`);
+    }
+  }
   const skill = readFileSync(path.join(REAL_FACTORY, 'skills/factory/SKILL.md'), 'utf8');
   assert.match(skill, /^disable-model-invocation:\s*true$/m);
   const manifest = JSON.parse(readFileSync(path.join(REAL_FACTORY, '.claude-plugin/plugin.json'), 'utf8'));
